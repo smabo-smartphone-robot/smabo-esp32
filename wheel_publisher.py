@@ -22,6 +22,16 @@ except AttributeError:
     _ticks_diff = lambda a, b: a - b
 
 
+def trimmed(v_l, v_r, trim):
+    """Measured wheel speeds with ``dc.trim`` applied (see config.py).
+
+    trim > 0 (the robot drifts right): the left wheel goes further per encoder
+    count than the right one, so its speed reads higher and the right one's
+    lower. Speed control then slows the left wheel and speeds up the right.
+    """
+    return v_l * (1.0 + trim), v_r * (1.0 - trim)
+
+
 class WheelPublisher:
     """Reads encoders and publishes /wheel_vel for brain-side integration."""
 
@@ -54,7 +64,7 @@ class WheelPublisher:
             d_l = self.enc_left.read_and_reset()  * mpc
             d_r = self.enc_right.read_and_reset() * mpc
 
-            v_l, v_r = d_l / actual_dt, d_r / actual_dt
+            v_l, v_r = trimmed(d_l / actual_dt, d_r / actual_dt, self.cfg.get("dc.trim"))
             if self.on_measure is not None:
                 self.on_measure(v_l, v_r, actual_dt)
             publish("/wheel_vel", {

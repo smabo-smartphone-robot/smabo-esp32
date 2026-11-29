@@ -279,3 +279,18 @@ def test_on_target_wheel_keeps_the_feed_forward_duty(pi):
     pi.update_speed(-v, v, 0.05)           # both wheels exactly on target
     assert duty(pi.right) == pytest.approx(v * ff, abs=2e-3)
     assert duty(pi.left) == pytest.approx(-v * ff, abs=2e-3)
+
+
+def test_trim_slows_the_left_wheel_and_speeds_up_the_right_open_loop():
+    drive = DiffDrive(Cfg(trim=0.05))
+    drive.set_cmd_vel(0.2, 0.0)
+    norm = 0.3 + 1.5 * 0.13 / 2
+    assert wheel(drive.left) == int(0.2 * 0.95 / norm * 1023)
+    assert wheel(drive.right) == int(0.2 * 1.05 / norm * 1023)
+
+
+def test_trim_scales_the_measured_speeds_under_speed_control():
+    from wheel_publisher import trimmed
+    assert trimmed(0.2, 0.2, 0.0) == (0.2, 0.2)
+    left, right = trimmed(0.2, 0.2, 0.05)       # drifts right: left reads faster
+    assert left == pytest.approx(0.21) and right == pytest.approx(0.19)

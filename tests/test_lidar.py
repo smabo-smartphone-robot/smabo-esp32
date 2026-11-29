@@ -264,8 +264,10 @@ def test_clockwise_lidar_is_turned_counter_clockwise_by_default():
     lidar._last_emit_ms -= 1000
     msg = feed(lidar, yd_packet(350, 350, [0]) + yd_packet(1, 1, [0]))[-1][1]
     hit = [i for i, r in enumerate(msg["ranges"]) if r]
-    assert hit == [330]                               # 30 deg clockwise = -30 deg
+    assert hit == [30]                                # measured 30 deg into the turn
     assert msg["angle_min"] == 0.0
+    assert msg["angle_increment"] < 0                 # clockwise: -30 deg in ROS
+    assert abs(math.degrees(msg["angle_min"] + 30 * msg["angle_increment"]) + 30) < 1e-3
 
 
 def test_angle_offset_rotates_the_scan():
@@ -279,12 +281,30 @@ def test_angle_offset_rotates_the_scan():
 
 
 def test_angle_min_and_max_span_one_turn():
-    lidar = make_lidar(angle_offset=-0.4)
-    feed(lidar, yd_packet(10, 20, [1000] * 11))
-    lidar._last_emit_ms -= 1000
-    msg = feed(lidar, yd_packet(350, 359, [0] * 10) + yd_packet(1, 2, [0] * 2))[-1][1]
-    assert 0 <= msg["angle_min"] < msg["angle_increment"]
-    assert abs(msg["angle_max"] - msg["angle_min"] - msg["angle_increment"] * 359) < 1e-4
+    for clockwise in (False, True):
+        lidar = make_lidar(angle_offset=-0.4, clockwise=clockwise)
+        feed(lidar, yd_packet(10, 20, [1000] * 11))
+        lidar._last_emit_ms -= 1000
+        msg = feed(lidar, yd_packet(350, 359, [0] * 10) + yd_packet(1, 2, [0] * 2))[-1][1]
+        assert abs(math.degrees(msg["angle_min"]) + 0.4) < 1e-4   # raw 0 = the offset
+        assert abs(msg["angle_max"] - msg["angle_min"] - msg["angle_increment"] * 359) < 1e-4
+
+
+def test_rays_are_in_measuring_order_from_the_revolution_start():
+    """Ray i was measured at stamp + i * time_increment (SLAM de-skews with it)."""
+    for clockwise in (False, True):
+        lidar = make_lidar(clockwise=clockwise, angle_offset=90)
+        start = lidar._last_emit_ms
+        feed(lidar, yd_packet(100, 100, [1500]))
+        lidar._last_emit_ms -= 100                    # this revolution began 100 ms ago
+        start -= 100
+        msg = feed(lidar, yd_packet(350, 350, [0]) + yd_packet(1, 1, [0]))[-1][1]
+        hit = [i for i, r in enumerate(msg["ranges"]) if r]
+        assert hit == [100]                           # a third of the way round
+        stamp_ms = msg["header"]["stamp"]["sec"] * 1000 + msg["header"]["stamp"]["nanosec"] // 1000000
+        assert stamp_ms == start                      # the start of the revolution
+        assert abs(msg["time_increment"] * 360 - msg["scan_time"]) < 1e-4   # %g rounding
+        assert msg["time_increment"] > 0
 
 
 def test_import_loads_no_native_code(monkeypatch):

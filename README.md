@@ -189,6 +189,11 @@ LD06 ライダをマイコンの UART に直結（ライダ TX → MCU RX）し�
 有効化は REST（`POST /mode {"lidar": true}`）か `config.json` の `modes.lidar`。
 UART ピン変更は再起動せずホットリロードします。
 
+`ranges` はライダが測った順（1回転の始まり＝生角度 0 から）に並び、`header.stamp` は
+1回転の始まりの時刻です。i 番目の光線は `stamp + i * time_increment` に測ったもので、
+SLAM（Cartographer）は回転中のスキャンの歪みをこれで補正します。時計回りのライダ
+（`clockwise`）では `angle_increment` が負になります（LaserScan の仕様どおり）。
+
 ### 車輪速度制御（`modes.encoder_drive`）
 
 `encoder_drive` では、エンコーダで測った車輪速度が `cmd_vel` の指令速度に合うよう、

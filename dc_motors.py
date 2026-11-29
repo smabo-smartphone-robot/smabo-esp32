@@ -252,8 +252,10 @@ class DiffDrive:
         v_l = linear_x - angular_z * sep / 2.0
         v_r = linear_x + angular_z * sep / 2.0
         if self._speed_control():
-            self._set_target(v_l, v_r)
+            self._set_target(v_l, v_r)   # dc.trim is applied to the measured speeds
             return
+        trim = self.cfg.get("dc.trim")
+        v_l, v_r = v_l * (1.0 - trim), v_r * (1.0 + trim)
         norm = self._full_duty_speed()
         start = self.cfg.get("dc.start_duty")
         kick = int(self.cfg.get("dc.kick_ms"))
