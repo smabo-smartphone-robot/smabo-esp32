@@ -76,8 +76,8 @@ _RXBUF = 2048
 _PARSE_BUF = 1024
 
 # Minimum time between /scan messages. Every revolution should be its own scan:
-# the brain stamps a scan when it arrives, so merged revolutions would hand
-# SLAM points up to several revolutions old (smeared while turning). 90 ms
+# a scan's rays are timed across one revolution (stamp + i * time_increment), so
+# merged revolutions would hand SLAM points with wrong times (smeared while turning). 90 ms
 # lets lidars up to ~11 Hz (LD19 ~10 Hz, YDLIDAR-type ~6 Hz) through one by
 # one, and only merges revolutions if something spins (or glitches) faster.
 _MIN_EMIT_MS = 90
@@ -389,31 +389,35 @@ class Ld06:
         self._prev_start = start
 
     def _emit(self, publish):
+        start_ms = self._last_emit_ms
         now_ms = _ticks_ms()
-        scan_time = _ticks_diff(now_ms, self._last_emit_ms) / 1000.0
+        scan_time = _ticks_diff(now_ms, start_ms) / 1000.0
         self._last_emit_ms = now_ms
         nb = self._nbins
-        inc = 6.283185307179586 / nb
         if scan_time <= 0:
             scan_time = 0.1
-        # The lidar's raw angles (bin k = k * 360/nb deg) are turned into the
-        # robot's convention: ROS angle = dir * raw + angle_offset, with
-        # dir = -1 for lidars that measure clockwise (LD06/LD19, YDLIDAR;
-        # LaserScan is counter-clockwise). Whole bins of the offset shift the
-        # array; the remainder goes into angle_min, so the offset is exact.
-        step = -1 if self.cfg.get("lidar.clockwise") else 1
-        bin_deg = 360.0 / nb
-        offset = float(self.cfg.get("lidar.angle_offset") or 0.0)
-        shift = int(offset / bin_deg)
-        if shift * bin_deg > offset:
-            shift -= 1                       # floor, also for negative offsets
-        angle_min = (offset - shift * bin_deg) * 0.017453292519943295
+            start_ms = now_ms - 100
+        # Rays are listed in the order the lidar measured them: from the start
+        # of the revolution (raw angle 0) round to the end, so ray i was measured
+        # at stamp + i * time_increment and SLAM (Cartographer) can undo the
+        # smear of a scan taken while turning. The stamp is the start of the
+        # revolution. The raw angle is turned into the robot's convention:
+        # ROS angle = dir * raw + angle_offset, with dir = -1 for lidars that
+        # measure clockwise (LD06/LD19, YDLIDAR); LaserScan allows that as a
+        # negative angle_increment.
+        inc = 6.283185307179586 / nb
+        if self.cfg.get("lidar.clockwise"):
+            inc = -inc
+        offset = float(self.cfg.get("lidar.angle_offset") or 0.0) % 360.0
+        if offset >= 180.0:
+            offset -= 360.0
+        angle_min = offset * 0.017453292519943295
         head = (
             '{"header":{"stamp":{"sec":%d,"nanosec":%d},"frame_id":"%s"},'
             '"angle_min":%s,"angle_max":%s,"angle_increment":%s,'
             '"time_increment":%s,"scan_time":%s,"range_min":%s,"range_max":%s,'
             '"ranges":[' % (
-                now_ms // 1000, (now_ms % 1000) * 1000000,
+                start_ms // 1000, (start_ms % 1000) * 1000000,
                 self.cfg.get("lidar.frame_id"),
                 _fmt(angle_min), _fmt(angle_min + inc * (nb - 1)), _fmt(inc),
                 _fmt(scan_time / nb), _fmt(scan_time),
@@ -424,17 +428,11 @@ class Ld06:
         p = len(head)
         out[:p] = head
         r = self._ranges
-        k = (-shift * step) % nb            # raw bin shown at output index 0
         for j in range(nb):
             if j:
                 out[p] = 44                 # ,
                 p += 1
-            p = _put_m(out, p, r[k])        # 0.0 = no return (ignored by Nav2)
-            k += step
-            if k == nb:
-                k = 0
-            elif k < 0:
-                k = nb - 1
+            p = _put_m(out, p, r[j])        # 0.0 = no return (ignored by Nav2)
         tail = b'],"intensities":[]}'
         out[p:p + len(tail)] = tail
         p += len(tail)

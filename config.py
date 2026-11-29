@@ -163,6 +163,13 @@ DEFAULTS = {
         "wheel_radius": 0.030,     # m
         "wheel_separation": 0.130,  # m (track width, centre to centre of the tyres)
         "min_duty": 0.0,           # floor for any non-zero wheel duty: keeps a turning wheel from stalling (0 = off)
+        # Straight-line trim: > 0 when the robot drifts right while driving straight
+        # (< 0 when it drifts left); 0.01 = 1 %. Slows the left wheel and speeds up
+        # the right one by this fraction. With encoders it scales the measured
+        # wheel speeds (a tyre or encoder slightly off), so speed control drives
+        # the wheels evenly and /wheel_vel (odometry) follows the real motion;
+        # without speed control it scales the drive.
+        "trim": 0.0,
         "start_duty": 0.0,         # kick-start duty from rest / on reversing: breaks static friction (0 = off)
         "kick_ms": 150,            # how long the kick-start lasts
         # encoder_drive only: PI wheel speed control from the encoders (dc_drive
@@ -218,6 +225,8 @@ DEFAULTS = {
         # turning the lidar's angles into the robot's: ROS angle =
         # (-raw if clockwise else raw) + angle_offset (deg, counter-clockwise
         # positive). LD06/LD19 and YDLIDAR-type lidars measure clockwise.
+        # /scan lists the rays in measuring order (a clockwise lidar gives a
+        # negative angle_increment), so SLAM can time each ray.
         # If something straight ahead shows up at the left (+90 deg), set -90.
         "clockwise": True,
         "angle_offset": 0.0,
