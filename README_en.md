@@ -11,6 +11,29 @@ It connects to the server (smabo-app on the phone) as a WebSocket client and dri
 
 Settings (config / mode) are read and written not over WebSocket but through the **REST API** the ESP32 serves (`http_server.py`). smabo-web sends them through the server. Real-time control and telemetry use the WebSocket through the server.
 
+## Where it fits
+
+The orange box is this repository. The ESP32 connects to the server in the phone (smabo-app), drives the motors and servos on its commands and sends sensor values.
+
+```mermaid
+flowchart LR
+  subgraph phone["📱 phone"]
+    app["📱 smabo-app<br/>face, sensors, speech, vision"]
+    hub["server :9090<br/>(inside the app)"]
+  end
+  web["🖥️ smabo-web<br/>browser"]
+  esp["🔌 smabo-esp32<br/>motors, servos, LiDAR"]
+  ext["🤖 outside programs<br/>smabo-ros etc. (PC)"]
+  app <-->|WebSocket| hub
+  web <-->|WebSocket| hub
+  esp <-->|WebSocket| hub
+  ext <-->|WebSocket| hub
+  app -.->|"camera (WebRTC)"| web
+  classDef here fill:#fde7c8,stroke:#d9822b,stroke-width:3px,color:#222
+  class esp here
+```
+
+
 ## Requirements
 
 - ESP32 (DevKit / S3)
@@ -101,6 +124,25 @@ If it cannot join Wi-Fi at startup, the ESP32 advertises over Bluetooth as `smab
 | `encoder.py` | Encoder counting with GPIO interrupts |
 | `wheel_publisher.py` | Encoders → wheel speeds (/wheel_vel) |
 | `lidar_ld06.py` | LD06 LiDAR (UART direct) → `/scan` (sensor_msgs/LaserScan). Sensor input for Nav2 |
+
+How the files fit together:
+
+```mermaid
+flowchart TB
+  main["main.py"] --> wifi["wifi_manager.py"]
+  main -.->|"when Wi-Fi fails"| improv["improv.py<br/>Bluetooth"]
+  main --> http["http_server.py<br/>REST :80"]
+  main --> robot["robot.py"]
+  http --> cfg["config.py<br/>config.json"]
+  robot --> link["server_link.py"] --> ws["ws_client.py"] <-->|WebSocket| srv["server (smabo-app)"]
+  robot --> servo["servo_controller.py"] --> pca["pca9685.py<br/>servos"]
+  robot --> rnd["random_motion.py"]
+  robot --> dc["dc_motors.py<br/>DC motors"]
+  robot --> enc["encoder.py"]
+  robot --> wheel["wheel_publisher.py<br/>/wheel_vel"]
+  robot --> lidar["lidar_ld06.py<br/>/scan"]
+```
+
 
 ## Settings templates
 
