@@ -2,7 +2,7 @@
 
 Reads encoder deltas at the configured rate and publishes /wheel_vel
 (left and right wheel speeds in m/s + the actual integration interval dt).
-Pose integration is done by smabo-brain so it can be fused with IMU/GPS.
+Pose integration (/odom) is done by the server (smabo-app).
 """
 
 import math
@@ -33,7 +33,7 @@ def trimmed(v_l, v_r, trim):
 
 
 class WheelPublisher:
-    """Reads encoders and publishes /wheel_vel for brain-side integration."""
+    """Reads encoders and publishes /wheel_vel for server-side integration."""
 
     def __init__(self, cfg, enc_left, enc_right, on_measure=None):
         """``on_measure(left, right, dt)`` gets every sample (wheel speed control)."""

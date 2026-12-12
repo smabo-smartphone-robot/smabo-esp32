@@ -85,22 +85,17 @@ DEFAULTS = {
         "enabled": True,
         "name": "",
     },
-    # smabo-brain relay server / smabo-brain-ros rosbridge to connect to
-    "brain": {
+    # The server to connect to: smabo-app (or smabo_hub run on a PC).
+    # (Called "brain" before protocol 2; an old config.json is moved over.)
+    "server": {
         "host": "192.168.1.100",
         "port": 9090,
-        # WebSocket path. "" = "/", where both smabo-brain and smabo-brain-ros
-        # accept the rosbridge handshake, so nothing here depends on which
-        # brain is running. (An old "rosbridge" key in config.json is ignored.)
+        # WebSocket path. "" = "/", where the server accepts the rosbridge
+        # handshake. (An old "rosbridge" key in config.json is ignored.)
         "path": "",
-        # Pairing (pairing.py): the token the brain issued, and a one-time
-        # invite code waiting to be used. Never shown over REST.
-        "token": "",
-        "invite": "",
     },
-    # REST API (http_server.py). Once paired it answers only the brain, which
-    # proves itself with the relay key; only the key's SHA-256 is kept here.
-    "http": {"port": 80, "relay_key_sha256": ""},
+    # REST API (http_server.py)
+    "http": {"port": 80},
     # Classic ESP32 DevKitC: adjacent pads 18/5 on the right header (the
     # 23/22/21/19 run next to it is taken by the wheel encoders).
     "i2c": {"sda": 18, "scl": 5, "freq": 400000},
@@ -208,7 +203,8 @@ DEFAULTS = {
     # -----------------------------------------------------------------------
     # LD06 lidar (modes.lidar): wired directly to the MCU over UART
     # (lidar TX → MCU RX). Parsed into sensor_msgs/LaserScan and published as
-    # /scan for smabo-brain-ros / Nav2. Changing the UART pin hot-reloads the
+    # /scan (smabo-web shows it; a ROS 2 program outside the phone, such as
+    # smabo-ros, can use it for Nav2). Changing the UART pin hot-reloads the
     # subsystem (no reboot). Defaults target the classic ESP32 DevKitC: the
     # adjacent free pads 4/0 on the right header. "tx" is never wired (the LD06
     # only transmits) but is set so the UART does not grab its default TX pin.
@@ -295,6 +291,17 @@ class Config:
         try:
             with open(self._path) as f:
                 stored = json.load(f)
+            # Before protocol 2 the connection settings were under "brain".
+            if isinstance(stored, dict) and isinstance(stored.get("brain"), dict):
+                old = stored.pop("brain")
+                if not isinstance(stored.get("server"), dict):
+                    stored["server"] = old
+            # Pairing was removed: drop what it stored.
+            if isinstance(stored, dict):
+                for section, keys in (("server", ("token", "invite")), ("http", ("relay_key_sha256",))):
+                    if isinstance(stored.get(section), dict):
+                        for k in keys:
+                            stored[section].pop(k, None)
             self.data = _deep_merge(DEFAULTS, stored)
         except (OSError, ValueError):
             self.data = _deep_merge(DEFAULTS, {})

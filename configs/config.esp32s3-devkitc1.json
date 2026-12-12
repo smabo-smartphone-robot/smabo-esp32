@@ -4,7 +4,7 @@
         "password": "YOUR-PASSWORD",
         "hostname": "smabo-esp32"
     },
-    "brain": { "host": "smabo-brain.local", "port": 9090 },
+    "server": { "host": "smabo-app.local", "port": 9090 },
     "i2c": { "scl": 10, "sda": 11, "freq": 400000 },
     "dc": {
         "pins": {

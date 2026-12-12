@@ -1,12 +1,12 @@
-"""Messages between the ESP32 and the brain (smabo-brain or smabo-brain-ros).
+"""Messages between the ESP32 and the server (smabo-app, or smabo_hub run on a PC).
 
-Both brains serve ``ws://<brain>:9090/`` and take the same rosbridge v2.0 JSON
-handshake, so nothing here depends on which one is running:
+The server serves ``ws://<server>:9090/`` and takes a rosbridge v2.0 JSON
+handshake:
 
   on connect   advertise the topics below that we publish, subscribe the ones
                we read, then send the config snapshot.
   outbound     {"op":"publish","topic":"/esp32<topic>","msg":{...}}
-                 /wheel_vel     {left, right (m/s), dt (s)}  → brain integrates /odom
+                 /wheel_vel     {left, right (m/s), dt (s)}  → server integrates /odom
                  /joint_states  sensor_msgs/JointState
                  /scan          sensor_msgs/LaserScan
                  /pong          std_msgs/String (echo of /ping)
@@ -18,9 +18,9 @@ handshake, so nothing here depends on which one is running:
                                 once per connect (protocol check)
                {"op":"notice","message":"..."}
   inbound      {"op":"publish","topic":"/cmd_vel" | "/servo/command" | "/ping", ...}
-               /brain/info  {"data": "{\"protocol\": N, ...}"}: warn if N differs
+               /server/info  {"data": "{\"protocol\": N, ...}"}: warn if N differs
 
-The ``/esp32`` source prefix lets the brain tell who sent a message; it strips
+The ``/esp32`` source prefix lets the server tell who sent a message; it strips
 it and delivers the canonical name. The tables come from smabo-protocol
 (protocol_gen.py, generated; do not edit it by hand).
 
@@ -32,18 +32,17 @@ import json
 # The topic tables and protocol number are generated from smabo-protocol
 # (protocol_gen.py); this firmware's version is sent with them on /hello.
 from protocol_gen import ADVERTISE, PROTOCOL_VERSION, SOURCE_PREFIX, SUBSCRIBE  # noqa: F401
-from pairing import without_secrets
 
 CLIENT_NAME = "smabo-esp32"
 FIRMWARE_VERSION = "0.2.0"
 
-class BrainLink:
-    """Formats outbound frames for, and parses inbound frames from, the brain.
+class ServerLink:
+    """Formats outbound frames for, and parses inbound frames from, the server.
 
     Parameters
     ----------
     ws : ws_client.WSClient
-        The WebSocket client connected to the brain.
+        The WebSocket client connected to the server.
     """
 
     def __init__(self, ws):
@@ -71,12 +70,12 @@ class BrainLink:
         self._send({"op": "notice", "message": message})
 
     def send_config(self, config):
-        """Send the config snapshot that smabo-brain needs for odometry.
+        """Send the config snapshot that smabo-app needs for odometry.
 
-        Wi-Fi credentials are left out: on smabo-brain-ros any rosbridge client
-        could subscribe to this topic.
+        Wi-Fi credentials are left out: a program outside the phone (such as
+        smabo-ros) may read this topic too.
         """
-        snapshot = {k: v for k, v in without_secrets(config).items() if k != "wifi"}
+        snapshot = {k: v for k, v in config.items() if k != "wifi"}
         self.publish("/config", {"data": json.dumps(snapshot)})
 
     def send_config_url(self, url):
@@ -96,12 +95,12 @@ class BrainLink:
         self.send_hello()
 
     def send_hello(self):
-        """Tell the brain which protocol and firmware version we speak."""
+        """Tell the server which protocol and firmware version we speak."""
         self.publish("/hello", {"data": json.dumps({
             "protocol": PROTOCOL_VERSION, "client": CLIENT_NAME, "version": FIRMWARE_VERSION})})
 
-    def check_brain_info(self, msg):
-        """``/brain/info`` → warning text when the brain's protocol differs, else ``None``."""
+    def check_server_info(self, msg):
+        """``/server/info`` → warning text when the server's protocol differs, else ``None``."""
         try:
             info = json.loads((msg or {}).get("data") or "{}")
         except ValueError:
@@ -109,8 +108,8 @@ class BrainLink:
         protocol = info.get("protocol") if isinstance(info, dict) else None
         if protocol is None or protocol == PROTOCOL_VERSION:
             return None
-        return ("protocol mismatch: brain %s %s speaks %s, smabo-esp32 %s speaks %s"
-                % (info.get("brain"), info.get("version"), protocol,
+        return ("protocol mismatch: server %s %s speaks %s, smabo-esp32 %s speaks %s"
+                % (info.get("server"), info.get("version"), protocol,
                    FIRMWARE_VERSION, PROTOCOL_VERSION))
 
     @staticmethod

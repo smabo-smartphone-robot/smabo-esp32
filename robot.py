@@ -1,6 +1,6 @@
 """Orchestrator: wires subsystems together and manages which modes are active.
 
-Talking to the brain (topics, handshake, frame format) lives in brain_link.py;
+Talking to the server (topics, handshake, frame format) lives in server_link.py;
 config / mode arrive over REST (http_server.py) and are applied here.
 """
 
@@ -21,8 +21,7 @@ from random_motion import RandomMotion
 from dc_motors import DiffDrive
 from wheel_publisher import WheelPublisher
 from lidar_ld06 import Ld06
-from brain_link import BrainLink
-from pairing import take_secrets, without_secrets
+from server_link import ServerLink
 
 def _reboot_reasons(config_dict):
     """Find config keys in a patch that require a full hardware reboot.
@@ -76,7 +75,7 @@ def drop_masked_wifi_password(patch):
 class Robot:
     """Top-level orchestrator: owns subsystems, tasks, and message dispatch."""
 
-    def __init__(self, config, pca, ws, pairing=None):
+    def __init__(self, config, pca, ws):
         """Store dependencies and initialise empty subsystem/task state.
 
         Parameters
@@ -86,16 +85,13 @@ class Robot:
         pca : pca9685.PCA9685
             The servo PWM controller shared by all joints.
         ws : ws_client.WSClient
-            The WebSocket client to the brain, used to send outbound messages.
-        pairing : pairing.Pairing, optional
-            Pairing with the brain: takes invites from REST, reports status.
+            The WebSocket client to the server, used to send outbound messages.
         """
         self.cfg = config
         self.pca = pca
         self.ws = ws
-        self.pairing = pairing
-        self.link = BrainLink(ws)
-        self._protocol_warning = None   # last /brain/info mismatch (warn once)
+        self.link = ServerLink(ws)
+        self._protocol_warning = None   # last /server/info mismatch (warn once)
 
         self.servo_group   = None   # JointGroup for all servos
         self.random_motion = None   # RandomMotion instance
@@ -111,20 +107,20 @@ class Robot:
     # helpers
     # ------------------------------------------------------------------ #
     def publish(self, topic, msg):
-        """Publish to the brain on the canonical ``topic`` (see brain_link.py)."""
+        """Publish to the server on the canonical ``topic`` (see server_link.py)."""
         self.link.publish(topic, msg)
 
     def _notice(self, message):
-        """Send a human-readable notice to smabo-web via the brain."""
+        """Send a human-readable notice to smabo-web via the server."""
         self.link.notice(message)
 
-    def sync_config_to_brain(self):
-        """Send the config snapshot to the brain (its odometry needs the wheel
-        geometry / covariance / frame names). Called on every brain (re)connect
+    def sync_config_to_server(self):
+        """Send the config snapshot to the server (its odometry needs the wheel
+        geometry / covariance / frame names). Called on every server (re)connect
         and after each REST config/mode change."""
         self.link.send_config(self.cfg.data)
 
-    def on_brain_connect(self):
+    def on_server_connect(self):
         """WSClient ``on_connect`` hook: advertise, subscribe, send config."""
         self.link.handshake(self.cfg.data, self.config_url())
 
@@ -156,14 +152,9 @@ class Robot:
         -------
         dict
             The current configuration, with ``wifi.password`` replaced by
-            ``"****"`` (write-only: never sent back out), without the pairing
-            secrets, and with ``brain.paired``.
+            ``"****"`` (write-only: never sent back out).
         """
-        data = without_secrets(self.cfg.data)
-        if self.pairing is not None:
-            brain = dict(data.get("brain") or {})
-            brain.update(self.pairing.status())
-            data["brain"] = brain
+        data = dict(self.cfg.data)
         wifi = data.get("wifi")
         if isinstance(wifi, dict) and "password" in wifi:
             wifi = dict(wifi)
@@ -173,7 +164,7 @@ class Robot:
         return data
 
     def set_config(self, patch):
-        """Apply a config patch from REST, then resync brain (``POST /config``).
+        """Apply a config patch from REST, then resync server (``POST /config``).
 
         Parameters
         ----------
@@ -184,23 +175,14 @@ class Robot:
         -------
         None
         """
-        patch, invite = take_secrets(drop_masked_wifi_password(patch or {}))
-        brain = patch.get("brain")
-        if isinstance(brain, dict) and "paired" in brain:    # read-only status sent back
-            brain = dict(brain)
-            del brain["paired"]
-            brain.pop("refused", None)
-            patch["brain"] = brain
-        if invite and self.pairing is not None:
-            self.pairing.set_invite(invite)
-            self.ws.restart()                 # pair on the next connection
-        if not patch or patch == {"brain": {}}:
+        patch = drop_masked_wifi_password(patch or {})
+        if not patch:
             return
         self._on_set_config(patch)
-        self.sync_config_to_brain()
+        self.sync_config_to_server()
 
     def set_mode(self, partial):
-        """Apply a partial mode update from REST, then resync brain (``POST /mode``).
+        """Apply a partial mode update from REST, then resync server (``POST /mode``).
 
         Parameters
         ----------
@@ -212,7 +194,7 @@ class Robot:
         None
         """
         self.apply_modes(self._merged_modes(partial or {}))
-        self.sync_config_to_brain()
+        self.sync_config_to_server()
 
     # ------------------------------------------------------------------ #
     # task lifecycle
@@ -584,10 +566,10 @@ class Robot:
     # ------------------------------------------------------------------ #
     # inbound message handling
     # ------------------------------------------------------------------ #
-    def on_message(self, _client, text):
+    def on_message(self, text):
         """Handle one inbound WebSocket frame: only ``publish`` ops are used
         (config and mode come over REST); anything else is ignored."""
-        parsed = BrainLink.parse(text)
+        parsed = ServerLink.parse(text)
         if parsed is not None:
             self._on_publish(*parsed)
 
@@ -671,8 +653,8 @@ class Robot:
                 if patch:
                     self.cfg.update({"servos": {"joints": patch}})
 
-        elif topic == "/brain/info":
-            warning = self.link.check_brain_info(msg)
+        elif topic == "/server/info":
+            warning = self.link.check_server_info(msg)
             if warning and warning != self._protocol_warning:
                 print(warning)
                 self.link.notice(warning)       # shown in smabo-web
@@ -680,7 +662,7 @@ class Robot:
 
         elif topic == "/ping":
             # Application-level echo so smabo-web can measure end-to-end WS
-            # reachability (web → brain → ESP32 → brain → web). Mirror the
+            # reachability (web → server → ESP32 → server → web). Mirror the
             # payload back on /pong unchanged; publish() adds the /esp32 prefix.
             # std_msgs/String shape: {"data": "<token>"} (an opaque token the
             # web side matches to compute the round-trip time).
