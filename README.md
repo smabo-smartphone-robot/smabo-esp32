@@ -9,9 +9,9 @@
 
 ESP32用ロボットファームウェア（MicroPython製）。
 
-中継サーバ（smabo-brain）へWebSocketクライアントとして接続し、JSON命令を受け取って走行・サーボを制御します。エンコーダのホイール速度を送信し、オドメトリの積分は smabo-brain 側で行います。
+サーバー（スマホの smabo-app）へWebSocketクライアントとして接続し、JSON命令を受け取って走行・サーボを制御します。エンコーダのホイール速度を送信し、オドメトリの積分はサーバー側で行います。
 
-設定（config / mode）は WebSocket ではなく、ESP32 が公開する **REST API** で読み書きします（`http_server.py`）。smabo-web は smabo-brain を通して送ります（smabo-brain-ros では直接）。リアルタイム制御・テレメトリは従来どおり smabo-brain 経由の WebSocket です。
+設定（config / mode）は WebSocket ではなく、ESP32 が公開する **REST API** で読み書きします（`http_server.py`）。smabo-web はサーバーを通して送ります。リアルタイム制御・テレメトリはサーバー経由の WebSocket です。
 
 
 
@@ -50,14 +50,16 @@ cp configs/config.esp32-classic.json config.json
         "ssid": "YOUR-SSID",
         "password": "YOUR-PASSWORD"
     },
-    "brain": {
-        "host": "192.168.1.100",
+    "server": {
+        "host": "smabo-app.local",
         "port": 9090
     }
 }
 ```
 
-`brain.host` には smabo-brain を動かすマシンの IP を指定します（必須）。他の設定は省略すると `config.py` の DEFAULTS が使われます。
+`server.host` にはサーバー（smabo-app を動かすスマホ）の名前か IP を指定します。smabo-app は `smabo-app.local` という名前で見つかるようにしているので、ふつうはこのままで構いません。他の設定は省略すると `config.py` の DEFAULTS が使われます。
+
+プロトコル 1 の版では、この設定の名前は `brain` でした。古い `config.json` の `brain` は、起動時に `server` として読み込みます。
 
 ### 3. ファイルを転送する
 
@@ -73,7 +75,7 @@ mpremote connect /dev/ttyUSB0 cp *.py :
 
 ```bash
 mpremote connect /dev/ttyUSB0 repl
-# Ctrl+D でソフトリセット → シリアルログで WiFi 接続と smabo-brain への接続を確認
+# Ctrl+D でソフトリセット → シリアルログで WiFi 接続とサーバーへの接続を確認
 ```
 
 
@@ -94,11 +96,10 @@ mpremote connect /dev/ttyUSB0 repl
 | `config.py` | 永続設定（RAM + config.json、デバウンス保存） |
 | `wifi_manager.py` | WiFi 接続・自動再接続 |
 | `improv.py` | Wi-Fi につながらないときの Bluetooth 設定（Improv Wi-Fi） |
-| `ws_client.py` | RFC 6455 WebSocket クライアント（smabo-brainへ接続・自動再接続、外部ライブラリ不要） |
-| `http_server.py` | config/mode の REST API サーバ（ペアリング後は brain の中継用の鍵がある要求だけ） |
-| `pairing.py` | brain とのペアリング（token・招待コード・中継用の鍵の確認） |
+| `ws_client.py` | RFC 6455 WebSocket クライアント（サーバーへ接続・自動再接続、外部ライブラリ不要） |
+| `http_server.py` | config/mode の REST API サーバ |
 | `robot.py` | オーケストレータ（サブシステムの起動停止・モード管理・受信指令の処理） |
-| `brain_link.py` | brain との通信（advertise / subscribe・publish・受信フレームの解釈） |
+| `server_link.py` | サーバーとの通信（advertise / subscribe・publish・受信フレームの解釈） |
 | `protocol_gen.py` | トピック表とプロトコル番号（smabo-protocol の `gen.py` が生成。手で直さない） |
 | `pca9685.py` | PCA9685 PWM ドライバ（サーボ用 I2C） |
 | `servo_controller.py` | JointGroup（全サーボ共通） |
@@ -121,21 +122,9 @@ mpremote connect /dev/ttyUSB0 repl
 
 ## 通信プロトコル
 
-起動時に brain（`ws://<brain-host>:<port>/`、接続先は `config.json` の `brain` で指定）へクライアントとして接続し、JSON送受信します。フォーマットはrosbridgeの v2.0 互換。
+起動時にサーバー（`ws://<server-host>:<port>/`、接続先は `config.json` の `server` で指定）へクライアントとして接続し、JSON送受信します。フォーマットはrosbridgeの v2.0 互換。
 
-### brain とのペアリング
-
-smabo-brain はペアリングした機器だけを受け付けます（`pairing.py`）。
-
-1. smabo-web の「Devices」→「Add ESP32」で招待コードを出す
-2. ESP32 に届ける。Bluetooth の Wi-Fi 設定（Improv）を smabo-web から行うと、brain の場所と招待コードも一緒に送られます。Wi-Fi につながっていてペアリング前なら、招待ボックスから ESP32 のアドレスに送るか、`POST /config {"brain": {"invite": "ABCD-EFGH"}}` を送ります
-3. ESP32 は次の接続でコードを見せ、brain から token と中継用の鍵を受け取ります。token は `config.json` の `brain.token` に、鍵は SHA-256 だけを `http.relay_key_sha256` に保存します
-
-接続のたびに、最初のフレームで token を見せます（`{"op": "auth", "token": …}`）。ペアリング後の REST API は、brain が付ける中継用の鍵（`X-Smabo-Relay-Key`）のない要求を 401 で断り、CORS も返しません。smabo-web の設定は brain の `/devices/esp32/…` を通ります。token・招待コード・鍵のハッシュは、`GET /config` にも `/config` トピックにも出しません（代わりに `brain.paired` を返します）。
-
-smabo-web で外す（または brain を `--reset-pairing` で初期化する）と、brain に断られた時点で ESP32 はペアリングを忘れ、また招待コードを受け付けます。ペアリングなし（既定。`--pairing` なし）の brain は「ペアリングしない」とすぐ答えるので、そのままつなぎます。smabo-brain-ros は token に答えないので、2 秒待ってから従来どおりつなぎます。
-
-brain は smabo-brain でも smabo-brain-ros でも同じ手順なので、どちらを使うかの設定はありません。接続のたびに、送信トピックを **advertise**、受信トピックを **subscribe** してから config スナップショットを送ります。送信トピックには送信元 prefix `/esp32` が付き、brain が剥がします。実装は `brain_link.py` です。
+接続のたびに、送信トピックを **advertise**、受信トピックを **subscribe** してから config スナップショットを送ります。送信トピックには送信元 prefix `/esp32` が付き、サーバーが剥がします。実装は `server_link.py` です。
 
 主なトピック:
 
@@ -145,16 +134,16 @@ brain は smabo-brain でも smabo-brain-ros でも同じ手順なので、ど�
 | 受信 | `/servo/command` | サーボ軌道指令 |
 | 受信 | `/ping` | 疎通確認（受信した `data` をそのまま `/pong` で返す） |
 | 送信 | `/pong` | `/ping` への応答（smabo-web の WebSocket 疎通確認用） |
-| 送信 | `/wheel_vel` | ホイール速度（left/right m/s, dt）。オドメトリ積分は smabo-brain 側 |
+| 送信 | `/wheel_vel` | ホイール速度（left/right m/s, dt）。オドメトリ積分はサーバー側 |
 | 送信 | `/joint_states` | 関節角度 |
-| 送信 | `/scan` | LD06 ライダのスキャン（`modes.lidar` 有効時）。Nav2 のセンサ入力 |
-| 送信 | `/config` | config スナップショット（std_msgs/String の data に JSON。Wi-Fi 設定は除く）。smabo-brain のオドメトリ同期用（下記参照） |
+| 送信 | `/scan` | LD06 ライダのスキャン（`modes.lidar` 有効時）。smabo-web の表示と、外部の ROS 2 のプログラム（Nav2 など）のセンサ入力 |
+| 送信 | `/config` | config スナップショット（std_msgs/String の data に JSON。Wi-Fi 設定は除く）。サーバーのオドメトリ同期用（下記参照） |
 
 ### 設定 REST API
 
-config / mode は ESP32 の HTTP サーバ（既定 `:80`）にあります。smabo-web は brain の
-`/devices/esp32/…` を通して読み書きします（brain が中継用の鍵を付けて転送）。
-ペアリング前と、ペアリングなし（既定）の brain につながっている間は、誰からの要求も受け付けます（CORS 全許可。ペアリング前の招待コードや smabo-brain-ros のときは、smabo-web が直接送ります）。ペアリング済みでも、ペアリングなしの brain につながっている間は同じです。
+config / mode は ESP32 の HTTP サーバ（既定 `:80`）にあります。smabo-web はサーバーの
+`/devices/esp32/…` を通して読み書きします。ブラウザから直接呼べるよう、CORS はすべて許可しています。
+ペアリングやパスワードはないので、同じ Wi-Fi の誰でも設定を変えられます。
 
 | メソッド | パス | 内容 |
 |----------|------|------|
@@ -162,17 +151,16 @@ config / mode は ESP32 の HTTP サーバ（既定 `:80`）にあります。sm
 | `POST` | `/config` | config パッチを deep-merge（ピン/バス/WiFi 変更時は再起動） |
 | `POST` | `/mode`   | サブシステムの有効/無効（servos / dc_drive / encoder_drive / lidar） |
 
-smabo-brain のオドメトリ積分は車輪ジオメトリ・共分散・frame 名を必要とするため、
-ESP32 は brain への接続時および config/mode 変更時に、config を `/esp32/config` で
-brain に送ります（brain 内部の odom 同期専用。web へは流れません）。
+サーバーのオドメトリ積分は車輪ジオメトリ・共分散・frame 名を必要とするため、
+ESP32 はサーバーへの接続時および config/mode 変更時に、config を `/esp32/config` で
+サーバーに送ります（odom の同期用。web へは流れず、外部のプログラムには届きます）。
 
 
-## smabo-brain-ros（ROS 2）連携
+## ROS 2 との連携
 
-ROS 2 スタック（[smabo-brain-ros](https://github.com/smabo-smartphone-robot/smabo-brain-ros)：
-rosbridge_suite + Nav2 + MoveIt2）につなぐ場合も、`brain.host` をそのマシンにするだけで、
-ほかの設定は要りません。送信元 prefix `/esp32` は ROS 側の relay が剥がします。
-古い `config.json` に残っている `brain.rosbridge` は無視されます。
+ESP32 は、ROS 2 の側（例: [smabo-ros](https://github.com/smabo-smartphone-robot/smabo-ros)。Nav2 + MoveIt 2）にも直接はつなぎません。
+ROS 2 の側が外部のプログラムとしてサーバー（smabo-app）につなぎ、ESP32 の `/scan`・`/wheel_vel`・`/joint_states` などを受け取ります。
+ESP32 の設定を変える必要はありません。古い `config.json` に残っている `rosbridge` の設定は無視されます。
 
 ### LD06 ライダ（`modes.lidar`）
 
@@ -228,5 +216,5 @@ python -m pytest tests
 
 ## バージョンと互換性
 
-ほかの smabo リポジトリとは、同じ minor 番号（`0.2.x` など）どうしで組み合わせます。対応表は
-[smabo-brain の README](https://github.com/smabo-smartphone-robot/smabo-brain#バージョンと互換性) にあります。
+ほかの smabo リポジトリとは、同じ minor 番号（`0.2.x` など）どうしで組み合わせます。プロトコル番号の対応表は
+[smabo-protocol の README](https://github.com/smabo-smartphone-robot/smabo-protocol#バージョンと互換性) にあります。

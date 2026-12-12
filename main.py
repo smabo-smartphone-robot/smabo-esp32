@@ -4,7 +4,7 @@ Boot order:
   1. load persistent config
   2. bring up WiFi (+ keepalive); if it fails, offer Wi-Fi setup over BLE
   3. init I2C + PCA9685 (servo PWM bus)
-  4. connect to smabo-brain as a WebSocket client
+  4. connect to smabo-app as a WebSocket client
   5. build the Robot orchestrator and enable the configured modes
   6. run the asyncio event loop forever
 """
@@ -21,7 +21,6 @@ from pca9685 import PCA9685
 from ws_client import WSClient
 from http_server import ConfigHTTPServer
 from robot import Robot
-from pairing import Pairing
 import wifi_manager
 import improv
 
@@ -46,46 +45,39 @@ async def amain():
 
     robot_ref = {}
 
-    def on_message(client, text):
-        return robot_ref["robot"].on_message(client, text)
+    def on_message(text):
+        return robot_ref["robot"].on_message(text)
 
     def on_connect():
         # advertise outbound + subscribe inbound topics, then push config for
-        # brain odometry. (config itself is set over REST.)
-        return robot_ref["robot"].on_brain_connect()
+        # server odometry. (config itself is set over REST.)
+        return robot_ref["robot"].on_server_connect()
 
-    # smabo-brain and smabo-brain-ros both serve the rosbridge handshake at "/";
-    # brain.path overrides.
-    ws_path = cfg.get("brain.path") or "/"
-    pairing = Pairing(cfg, name=cfg.get("wifi.hostname") or "smabo-esp32")
+    # The server serves the rosbridge handshake at "/"; server.path overrides.
+    ws_path = cfg.get("server.path") or "/"
     ws = WSClient(
-        host=cfg.get("brain.host"),
-        port=cfg.get("brain.port"),
+        host=cfg.get("server.host"),
+        port=cfg.get("server.port"),
         path=ws_path,
         on_message=on_message,
         on_connect=on_connect,
-        pairing=pairing,
     )
-    robot = Robot(cfg, pca, ws, pairing)
+    robot = Robot(cfg, pca, ws)
     robot_ref["robot"] = robot
 
-    # Wi-Fi down → let smabo-web send new credentials (and the brain's address
-    # with an invite) over Bluetooth (Improv)
-    def brain_moved(host, port):
-        ws.host, ws.port = host, port
-        ws.restart()
-    improv.start(cfg, sta, brain_moved)
+    # Wi-Fi down → let smabo-web send new credentials over Bluetooth (Improv)
+    improv.start(cfg, sta)
 
     asyncio.create_task(ws.run())
-    asyncio.create_task(ConfigHTTPServer(robot, cfg.get("http.port"), pairing).run())
+    asyncio.create_task(ConfigHTTPServer(robot, cfg.get("http.port")).run())
     robot.start()
     asyncio.create_task(robot.announce_config_url_task())
 
     asyncio.create_task(cfg.autosave_task())
     asyncio.create_task(wifi_manager.keepalive_task(cfg, sta))
 
-    print("Robot ready. Connecting to brain at %s:%d …" % (
-        cfg.get("brain.host"), cfg.get("brain.port")))
+    print("Robot ready. Connecting to server at %s:%d …" % (
+        cfg.get("server.host"), cfg.get("server.port")))
     while True:
         await asyncio.sleep(3600)
 

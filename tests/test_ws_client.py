@@ -92,7 +92,7 @@ def test_stuck_socket_ends_the_connection(monkeypatch):
 def test_raw_json_publish_makes_one_valid_frame():
     import json
 
-    from brain_link import BrainLink
+    from server_link import ServerLink
 
     sent = []
 
@@ -101,7 +101,7 @@ def test_raw_json_publish_makes_one_valid_frame():
             sent.append(_mask_frame(payload))
 
     body = bytearray(b'{"ranges":[1.0,0.0],"x":"' + b"y" * 300 + b'"}')
-    BrainLink(FakeWs()).publish("/scan", memoryview(body)[:len(body)])
+    ServerLink(FakeWs()).publish("/scan", memoryview(body)[:len(body)])
     f = sent[0]
     mask = f[4:8]
     text = bytes(b ^ mask[i % 4] for i, b in enumerate(f[8:]))

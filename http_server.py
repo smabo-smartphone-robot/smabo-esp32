@@ -1,19 +1,14 @@
 """Minimal async HTTP server exposing the config/mode REST API.
 
-smabo-web reaches it through smabo-brain's /devices/esp32/... relay (or
-directly with smabo-brain-ros, and for an invite before pairing):
+smabo-web reaches it through the server's /devices/esp32/... relay, or
+directly (CORS is open, as browsers call it from another origin):
 
     GET  /config           → full live config (JSON, wifi.password shown as "****")
     POST /config  {patch}  → deep-merge a config patch (may reboot)
     POST /mode    {modes}  → enable/disable subsystems
 
 Real-time control (``/cmd_vel``, ``/servo/command``) and telemetry still
-flow over the WebSocket relay via smabo-brain.
-
-Pairing (pairing.py): until the ESP32 is paired, CORS is wide-open so the
-browser app (served from a different origin) can call these endpoints, and
-``{"brain": {"invite": ...}}`` pairs it. Once paired, a request without the
-brain's relay key (``X-Smabo-Relay-Key``) gets 401 and there is no CORS.
+flow over the WebSocket via the server (smabo-app).
 
 The I/O style mirrors ws_client.py (manual reads, ``writer.aclose()``) for
 MicroPython compatibility.
@@ -27,8 +22,6 @@ except ImportError:
     import asyncio
 
 
-from pairing import RELAY_KEY_HEADER
-
 _STATUS = {200: "OK", 204: "No Content", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found"}
 
 _CORS = (
@@ -41,7 +34,7 @@ _CORS = (
 class ConfigHTTPServer:
     """Serves the config/mode REST API by delegating to a Robot instance."""
 
-    def __init__(self, robot, port=80, pairing=None):
+    def __init__(self, robot, port=80):
         """Store the orchestrator and listen port.
 
         Parameters
@@ -53,9 +46,7 @@ class ConfigHTTPServer:
         """
         self.robot = robot
         self.port = port
-        self.pairing = pairing
         self._server = None
-        self._cors = True         # per request: off once paired
 
     async def run(self):
         """Bind the listener and keep the task alive (schedule once in amain)."""
@@ -78,28 +69,18 @@ class ConfigHTTPServer:
             path = parts[1] if len(parts) > 1 else "/"
 
             length = 0
-            relay_key = None
             while True:
                 line = await reader.readline()
                 if not line or line == b"\r\n":
                     break
-                text = line.decode()
-                low = text.lower()
+                low = line.decode().lower()
                 if low.startswith("content-length:"):
                     try:
                         length = int(low.split(":", 1)[1].strip())
                     except ValueError:
                         length = 0
-                elif low.startswith(RELAY_KEY_HEADER + ":"):
-                    relay_key = text.split(":", 1)[1].strip()
 
             body = await self._read_exact(reader, length) if length else b""
-            locked = self.pairing is not None and self.pairing.locked
-            self._cors = not locked
-            if locked and not self.pairing.relay_allowed(relay_key):
-                await self._json(writer, 401, {"error": "relay_key",
-                                               "message": "Paired: settings go through the brain"})
-                return
             await self._route(writer, method, path, body)
         except Exception as e:
             print("http error:", e)
@@ -175,7 +156,7 @@ class ConfigHTTPServer:
             "Content-Length: %d\r\n"
             "Connection: close\r\n"
             "\r\n"
-        ) % (status, _STATUS.get(status, "OK"), _CORS if self._cors else "", ctype, len(data))
+        ) % (status, _STATUS.get(status, "OK"), _CORS, ctype, len(data))
         writer.write(head.encode())
         if data:
             writer.write(data)

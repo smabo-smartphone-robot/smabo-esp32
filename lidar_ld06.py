@@ -2,8 +2,9 @@
 
 Reads the LD06's UART stream, parses its 47-byte packets (12 points each),
 bins one full revolution into a fixed-size ``ranges`` array and publishes a
-``/scan`` message (rosbridge JSON). smabo-brain-ros / Nav2 consume it as the
-costmap / SLAM sensor source.
+``/scan`` message (rosbridge JSON). smabo-web shows it, and a ROS 2 program
+outside the phone (such as smabo-ros) can use it as the costmap / SLAM sensor
+source for Nav2.
 
 The LD06 connects to the MCU directly over UART (default 230400 8N1); only the
 lidar's TX → MCU RX line is needed. Pose/odometry stay on the encoder path; this
@@ -33,7 +34,7 @@ its own CRC / checksum) and prints which one it found:
 The ESP32 has little RAM, so the hot path allocates nothing: bytes are read
 into one fixed buffer and parsed in place with integer maths, ranges are kept
 in mm in an ``array('H')``, and each /scan is written as JSON text into a
-reused buffer that is handed to ``publish`` as bytes (brain_link sends it
+reused buffer that is handed to ``publish`` as bytes (server_link sends it
 as the message body without re-encoding it).
 """
 

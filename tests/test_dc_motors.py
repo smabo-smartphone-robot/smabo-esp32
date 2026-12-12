@@ -202,7 +202,7 @@ def test_never_drives_against_the_target_nor_brakes_while_moving(pi, monkeypatch
         assert 0 < duty(m) < 0.05
 
 
-def test_zero_command_brakes(pi):
+def test_zero_command_brakes_with_speed_control(pi):
     pi.set_cmd_vel(0.1, 0.0)
     pi.update_speed(0.0, 0.0, 0.05)
     pi.set_cmd_vel(0.0, 0.0)
