@@ -23,7 +23,7 @@ flowchart LR
   end
   web["🖥️ smabo-web<br/>browser"]
   esp["🔌 smabo-esp32<br/>motors, servos, LiDAR"]
-  ext["🤖 outside programs<br/>smabo-ros etc. (PC)"]
+  ext["🤖 extensions (programs on a PC)<br/>smabo-ros etc."]
   app <-->|WebSocket| hub
   web <-->|WebSocket| hub
   esp <-->|WebSocket| hub
