@@ -15,6 +15,29 @@ ESP32用ロボットファームウェア（MicroPython製）。
 
 
 
+## 全体の中での位置
+
+オレンジの枠がこのリポジトリです。ESP32 はスマホ（smabo-app）のサーバーにつなぎ、指令を受けてモータとサーボを動かし、センサーの値を送ります。
+
+```mermaid
+flowchart LR
+  subgraph phone["📱 スマホ"]
+    app["📱 smabo-app<br/>顔・センサー・音声認識・画像処理"]
+    hub["サーバー :9090<br/>（アプリの中）"]
+  end
+  web["🖥️ smabo-web<br/>ブラウザ"]
+  esp["🔌 smabo-esp32<br/>モータ・サーボ・LiDAR"]
+  ext["🤖 外部のプログラム<br/>smabo-ros など（PC）"]
+  app <-->|WebSocket| hub
+  web <-->|WebSocket| hub
+  esp <-->|WebSocket| hub
+  ext <-->|WebSocket| hub
+  app -.->|"カメラ映像（WebRTC）"| web
+  classDef here fill:#fde7c8,stroke:#d9822b,stroke-width:3px,color:#222
+  class esp here
+```
+
+
 ## 動作環境
 
 - ESP32（DevKit / S3）
@@ -108,6 +131,25 @@ mpremote connect /dev/ttyUSB0 repl
 | `encoder.py` | GPIO割り込みによるエンコーダカウント |
 | `wheel_publisher.py` | エンコーダ → ホイール速度（/wheel_vel）送信 |
 | `lidar_ld06.py` | LD06 ライダ（UART直結）→ `/scan`（sensor_msgs/LaserScan）送信。Nav2 のセンサ入力 |
+
+
+ファイルどうしのつながりは次のとおりです。
+
+```mermaid
+flowchart TB
+  main["main.py"] --> wifi["wifi_manager.py"]
+  main -.->|"Wi-Fi につながらないとき"| improv["improv.py<br/>Bluetooth"]
+  main --> http["http_server.py<br/>REST :80"]
+  main --> robot["robot.py"]
+  http --> cfg["config.py<br/>config.json"]
+  robot --> link["server_link.py"] --> ws["ws_client.py"] <-->|WebSocket| srv["サーバー（smabo-app）"]
+  robot --> servo["servo_controller.py"] --> pca["pca9685.py<br/>サーボ"]
+  robot --> rnd["random_motion.py"]
+  robot --> dc["dc_motors.py<br/>DCモータ"]
+  robot --> enc["encoder.py"]
+  robot --> wheel["wheel_publisher.py<br/>/wheel_vel"]
+  robot --> lidar["lidar_ld06.py<br/>/scan"]
+```
 
 
 ## 設定テンプレート
