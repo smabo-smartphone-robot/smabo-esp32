@@ -82,8 +82,6 @@ cp configs/config.esp32-classic.json config.json
 
 `server.host` にはサーバー（smabo-app を動かすスマホ）の名前か IP を指定します。smabo-app は `smabo-app.local` という名前で見つかるようにしているので、ふつうはこのままで構いません。他の設定は省略すると `config.py` の DEFAULTS が使われます。
 
-プロトコル 1 の版では、この設定の名前は `brain` でした。古い `config.json` の `brain` は、起動時に `server` として読み込みます。
-
 ### 3. ファイルを転送する
 
 `mpremote` または `rshell` / `ampy` でファイルを書き込みます。
@@ -202,7 +200,7 @@ ESP32 はサーバーへの接続時および config/mode 変更時に、config 
 
 ESP32 は、ROS 2 の側（例: [smabo-ros](https://github.com/smabo-smartphone-robot/smabo-ros)。Nav2 + MoveIt 2）にも直接はつなぎません。
 ROS 2 の側が外部のプログラムとしてサーバー（smabo-app）につなぎ、ESP32 の `/scan`・`/wheel_vel`・`/joint_states` などを受け取ります。
-ESP32 の設定を変える必要はありません。古い `config.json` に残っている `rosbridge` の設定は無視されます。
+ESP32 の設定を変える必要はありません。
 
 ### LD06 ライダ（`modes.lidar`）
 

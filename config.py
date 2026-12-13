@@ -86,12 +86,11 @@ DEFAULTS = {
         "name": "",
     },
     # The server to connect to: smabo-app (or smabo_hub run on a PC).
-    # (Called "brain" before protocol 2; an old config.json is moved over.)
     "server": {
         "host": "192.168.1.100",
         "port": 9090,
         # WebSocket path. "" = "/", where the server accepts the rosbridge
-        # handshake. (An old "rosbridge" key in config.json is ignored.)
+        # handshake.
         "path": "",
     },
     # REST API (http_server.py)
@@ -291,17 +290,6 @@ class Config:
         try:
             with open(self._path) as f:
                 stored = json.load(f)
-            # Before protocol 2 the connection settings were under "brain".
-            if isinstance(stored, dict) and isinstance(stored.get("brain"), dict):
-                old = stored.pop("brain")
-                if not isinstance(stored.get("server"), dict):
-                    stored["server"] = old
-            # Pairing was removed: drop what it stored.
-            if isinstance(stored, dict):
-                for section, keys in (("server", ("token", "invite")), ("http", ("relay_key_sha256",))):
-                    if isinstance(stored.get(section), dict):
-                        for k in keys:
-                            stored[section].pop(k, None)
             self.data = _deep_merge(DEFAULTS, stored)
         except (OSError, ValueError):
             self.data = _deep_merge(DEFAULTS, {})

@@ -2,7 +2,7 @@
 
 Imported by server_link.py."""
 
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 SOURCE_PREFIX = "/esp32"
 
 ADVERTISE = (

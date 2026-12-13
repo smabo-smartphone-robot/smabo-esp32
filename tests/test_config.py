@@ -50,19 +50,3 @@ def test_update_marks_dirty_and_save_now_writes(tmp_path, monkeypatch):
     assert json.loads(p.read_text())["dc"]["max_linear"] == 0.4
     assert Config(str(p)).get("dc.max_linear") == 0.4
 
-
-def test_the_old_brain_settings_move_to_server(tmp_path):
-    p = tmp_path / "c.json"
-    p.write_text(json.dumps({"brain": {"host": "smabo-app.local", "port": 9090, "token": "t"}}))
-    c = Config(str(p))
-    assert c.get("server.host") == "smabo-app.local"
-    assert "brain" not in c.data
-
-
-def test_the_old_pairing_settings_are_dropped(tmp_path):
-    p = tmp_path / "c.json"
-    p.write_text(json.dumps({"server": {"host": "h", "token": "t", "invite": "i"},
-                             "http": {"port": 80, "relay_key_sha256": "x"}}))
-    c = Config(str(p))
-    assert "token" not in c.data["server"] and "invite" not in c.data["server"]
-    assert c.data["http"] == {"port": 80}
