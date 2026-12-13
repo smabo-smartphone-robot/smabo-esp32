@@ -76,8 +76,6 @@ Minimal `config.json`:
 
 Set `server.host` to the name or IP of the server (the phone running smabo-app). smabo-app answers to the name `smabo-app.local`, so this usually needs no change. Settings you leave out use the DEFAULTS in `config.py`.
 
-Up to protocol 1 this setting was called `brain`. A `brain` in an old `config.json` is read as `server` at startup.
-
 ### 3. Copy the files
 
 Write the files with `mpremote`, `rshell` or `ampy`.
@@ -192,7 +190,7 @@ so the ESP32 sends its config on `/esp32/config` to the server when it connects 
 
 The ESP32 does not connect to the ROS 2 side (such as [smabo-ros](https://github.com/smabo-smartphone-robot/smabo-ros): Nav2 + MoveIt 2) directly.
 The ROS 2 side connects to the server (smabo-app) as a program outside the phone and receives the ESP32's `/scan`, `/wheel_vel`, `/joint_states` and so on.
-Nothing on the ESP32 needs changing. A `rosbridge` setting left in an old `config.json` is ignored.
+Nothing on the ESP32 needs changing.
 
 ### LD06 LiDAR (`modes.lidar`)
 
