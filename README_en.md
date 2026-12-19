@@ -2,6 +2,11 @@
 
 *English / [日本語](./README.md)*
 
+<p align="center">
+  <img src="docs/images/motion.gif" alt="Hands, neck, mobile robot and robot arm" width="880"><br>
+  <b>One ESP32 moves the hands, neck, wheels and arm</b>
+</p>
+
 > **smabo** is a palm-sized smartphone robot: your phone becomes its face and sensors, and it snaps together like blocks without tools.
 > This repository is the ESP32 firmware (MicroPython). How to use it: [build guide](https://smabo-smartphone-robot.github.io/en/guides/smabo-esp32/). Other repositories: [smabo-smartphone-robot](https://github.com/smabo-smartphone-robot).
 
