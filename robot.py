@@ -21,6 +21,7 @@ from random_motion import RandomMotion
 from dc_motors import DiffDrive
 from wheel_publisher import WheelPublisher
 from lidar_ld06 import Ld06
+import sensors
 from server_link import ServerLink
 
 def _reboot_reasons(config_dict):
@@ -99,6 +100,7 @@ class Robot:
         self.encoders      = None
         self.wheel_pub     = None
         self.lidar         = None   # Ld06 → /scan
+        self.sensors       = []     # the user's distance sensors → /range
         self._drive_mode   = None   # "encoder" | "dc" | None: what apply_modes last started
 
         self._tasks = {}
@@ -162,6 +164,33 @@ class Robot:
                 wifi["password"] = WIFI_PASSWORD_MASK
             data["wifi"] = wifi
         return data
+
+    def status_json(self):
+        """Which parts answer now (for ``GET /status``).
+
+        True: it answers. False: it should but does not. None: it cannot be
+        told (its mode is off, or the wheels have not turned yet). Servos and
+        DC motors send nothing back, so they are not listed.
+
+        Returns
+        -------
+        dict
+            ``servo_driver`` (PCA9685 on I2C), ``lidar`` (its packets arrive),
+            ``encoders`` (``{"left", "right"}``: have counted since the mode
+            was turned on), ``sensors`` (the user's, by name) and ``modes``.
+        """
+        modes = self.cfg.get("modes") or {}
+        enc = self.encoders if modes.get("encoder_drive") else None
+        return {
+            "servo_driver": self.pca is not None and self.pca.alive(),
+            "lidar": self.lidar.alive() if self.lidar is not None else None,
+            "encoders": {
+                "left":  True if enc and enc[0].moved else None,
+                "right": True if enc and enc[1].moved else None,
+            },
+            "sensors": {s.name: s.ok for s in self.sensors},
+            "modes": modes,
+        }
 
     def set_config(self, patch):
         """Apply a config patch from REST, then resync server (``POST /config``).
@@ -388,6 +417,18 @@ class Robot:
             self._teardown_lidar()
 
     # ------------------------------------------------------------------ #
+    # distance sensors (the "sensors" settings → /range)
+    # ------------------------------------------------------------------ #
+    def restart_sensors(self):
+        """(Re)start the distance sensors named in the settings."""
+        self._kill_prefix("range_")
+        for s in self.sensors:
+            s.deinit()
+        self.sensors = sensors.from_config(self.cfg.get("sensors"))
+        for s in self.sensors:
+            self._spawn("range_" + s.name, s.run(self.publish, self._notice))
+
+    # ------------------------------------------------------------------ #
     # mode management
     # ------------------------------------------------------------------ #
     def apply_modes(self, modes):
@@ -432,6 +473,7 @@ class Robot:
         None
         """
         self.apply_modes(dict(self.cfg.get("modes")))
+        self.restart_sensors()
 
     # ------------------------------------------------------------------ #
     # config hot-reload
@@ -471,6 +513,9 @@ class Robot:
                 if modes.get("lidar"):
                     self._teardown_lidar()
                     self.enable_lidar(True)
+
+            elif key == "sensors":
+                self.restart_sensors()
 
     # ------------------------------------------------------------------ #
     # angle persistence (survive power cycle)

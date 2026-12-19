@@ -38,6 +38,12 @@ flowchart LR
 ```
 
 
+## 動かせるもの
+
+左から、ハンド・首振り・エンコーダ付きの移動ロボット・ロボットアーム・ナビゲーション（LiDAR 付き）です。組み立て方と配線は [製作ガイド](https://smabo-smartphone-robot.github.io/) にあります。
+
+![ESP32 で動かすロボット](docs/images/robots.jpg)
+
 ## 動作環境
 
 - ESP32（DevKit / S3）
@@ -129,6 +135,8 @@ mpremote connect /dev/ttyUSB0 repl
 | `encoder.py` | GPIO割り込みによるエンコーダカウント |
 | `wheel_publisher.py` | エンコーダ → ホイール速度（/wheel_vel）送信 |
 | `lidar_ld06.py` | LD06 ライダ（UART直結）→ `/scan`（sensor_msgs/LaserScan）送信。Nav2 のセンサ入力 |
+| `sensors.py` | 自分で足した距離センサー → `/range`（sensor_msgs/Range）送信（[センサーを足す](#センサーを足す)） |
+| `sensor_example.py` | 距離センサーのドライバーのひな形 |
 
 
 ファイルどうしのつながりは次のとおりです。
@@ -147,6 +155,7 @@ flowchart TB
   robot --> enc["encoder.py"]
   robot --> wheel["wheel_publisher.py<br/>/wheel_vel"]
   robot --> lidar["lidar_ld06.py<br/>/scan"]
+  robot --> sens["sensors.py<br/>/range"] --> drv["sensor_〇〇.py<br/>自分で足すセンサー"]
 ```
 
 
@@ -177,6 +186,7 @@ flowchart TB
 | 送信 | `/wheel_vel` | ホイール速度（left/right m/s, dt）。オドメトリ積分はサーバー側 |
 | 送信 | `/joint_states` | 関節角度 |
 | 送信 | `/scan` | LD06 ライダのスキャン（`modes.lidar` 有効時）。smabo-web の表示と、外部の ROS 2 のプログラム（Nav2 など）のセンサ入力 |
+| 送信 | `/range` | 自分で足した距離センサーの値（センサーごと） |
 | 送信 | `/config` | config スナップショット（std_msgs/String の data に JSON。Wi-Fi 設定は除く）。サーバーのオドメトリ同期用（下記参照） |
 
 ### 設定 REST API
@@ -185,10 +195,13 @@ config / mode は ESP32 の HTTP サーバ（既定 `:80`）にあります。sm
 `/devices/esp32/…` を通して読み書きします。ブラウザから直接呼べるよう、CORS はすべて許可しています。
 ペアリングやパスワードはないので、同じ Wi-Fi の誰でも設定を変えられます。
 
+![smabo-web の「設定」タブの ESP32 の設定](docs/images/config_ja.webp)
+
 | メソッド | パス | 内容 |
 |----------|------|------|
 | `GET`  | `/config` | 現在の全 config を JSON で返す |
 | `POST` | `/config` | config パッチを deep-merge（ピン/バス/WiFi 変更時は再起動） |
+| `GET`  | `/status` | 部品の接続状態（サーボの基板・LiDAR・エンコーダー・自分で足したセンサー）。確かめられないものは `null` |
 | `POST` | `/mode`   | サブシステムの有効/無効（servos / dc_drive / encoder_drive / lidar） |
 
 サーバーのオドメトリ積分は車輪ジオメトリ・共分散・frame 名を必要とするため、
@@ -244,6 +257,57 @@ SLAM（Cartographer）は回転中のスキャンの歪みをこれで補正し�
 
 TT ギアモータは極低速（車輪 10 rpm 以下）で連続回転できないため、その付近では
 回る・止まるを繰り返しながら平均で指令速度になります。
+
+## センサーを足す
+
+超音波・ToF・赤外線の距離センサーや、バンパー、床がないことを知らせる段差センサーを、ファイル 1 つと設定だけで足せます。smabo のほかのファイルやサーバーは変えません。
+足すと、LLM の `move` が障害物の手前で止まるようになり、`get_distances` と smabo-web の「センサー」タブに値が出ます。
+
+1. `sensor_example.py` を `sensor_<名前>.py` にコピーし（例: `sensor_mytof.py`）、`read()` が距離を m で返すように書きます。
+
+   | `read()` の結果 | 意味 |
+   |---|---|
+   | 数値 | いちばん近い物までの距離 (m) |
+   | `None` | 範囲内に何もない |
+   | `0` | 当たっている（バンパー）、床がない（段差センサー） |
+   | 例外を出す | センサーが答えない。`None` は「何もない」の意味になるので、返さないでください |
+
+   数 ms で返してください（その間、モーターの制御が待たされます）。待ち時間が要るセンサーでは、`async def read` にして `await asyncio.sleep_ms(...)` を使います。
+
+2. `config.json` の `sensors` に、センサーの名前・ドライバー・取り付け位置を書きます。
+
+```json
+"sensors": {
+    "front": {"driver": "mytof", "x": 0.07, "y": 0.0, "yaw_deg": 0, "max_range": 2.0}
+}
+```
+
+3. ファイルを送って再起動します。
+
+```bash
+mpremote connect /dev/ttyUSB0 cp sensor_mytof.py config.json :
+mpremote connect /dev/ttyUSB0 reset
+```
+
+4. smabo-web の「センサー」タブの「距離センサー /range」か、`GET /status` の `sensors` で、値が来ているか確かめます。
+
+| 設定 | 既定 | 説明 |
+|---|---|---|
+| `driver` | （必須） | `sensor_<driver>.py` の名前の部分 |
+| `x` / `y` | `0` | 取り付け位置 (m)。車輪の付いた本体の中心（`base_link`）から、前と左が正。本体の前の端は `x` が約 `0.07` |
+| `yaw_deg` | `0` | 向き（度）。左回りが正で、`90` は左、`180` は後ろ |
+| `max_range` | `2.0` | 測れるいちばん遠い距離 (m)。`None` のときは、この値を送る |
+| `min_range` / `fov_deg` / `radiation_type` | `0` | 測れるいちばん近い距離 (m) / 広がりの角度（度） / 超音波は `0`、赤外線は `1` |
+| `rate` | `10` | 1 秒に測る回数（5 以上） |
+| `enabled` | `true` | `false` で止める |
+
+- ピンやアドレスなど、ドライバーが使う値も同じ所に書けます（`read()` の側では `spec["pin"]` のように読む）。
+- `sensors` の設定だけなら、`POST /config` でも変えられます（再起動は要りません）。
+- ピンは、モーター・エンコーダー・I2C・LiDAR と重ならないものを選んでください。
+- センサーが例外を出すと、その値は送りません（サーバーは「何もない」とは扱いません）。smabo-web に知らせて、2 秒ごとにやり直します。ほかのセンサーとロボットは動き続けます。
+- ESP32 以外（Raspberry Pi など）につないだセンサーも使えます。[smabo-protocol の README](https://github.com/smabo-smartphone-robot/smabo-protocol#距離センサー障害物の手前で止まる) を見てください。
+- LiDAR を中心以外に付けたときは `lidar.x`・`lidar.y` に位置を、本体の大きさを変えたときは `"body": {"front", "back", "left", "right"}`（`base_link` から端まで、m）を書くと、止まる位置が合います。
+- 止める判断はサーバーがするので、センサーの値と停止の指令が Wi-Fi を通る分だけ遅れます。バンパーは、当たってから止まります。
 
 ## テスト
 

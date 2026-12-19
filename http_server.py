@@ -6,6 +6,7 @@ directly (CORS is open, as browsers call it from another origin):
     GET  /config           → full live config (JSON, wifi.password shown as "****")
     POST /config  {patch}  → deep-merge a config patch (may reboot)
     POST /mode    {modes}  → enable/disable subsystems
+    GET  /status           → which parts answer now (Robot.status_json)
 
 Real-time control (``/cmd_vel``, ``/servo/command``) and telemetry still
 flow over the WebSocket via the server (smabo-app).
@@ -40,7 +41,8 @@ class ConfigHTTPServer:
         Parameters
         ----------
         robot : robot.Robot
-            Provides ``config_json()``, ``set_config()`` and ``set_mode()``.
+            Provides ``config_json()``, ``set_config()``, ``set_mode()`` and
+            ``status_json()``.
         port : int, optional
             TCP port to listen on (default 80).
         """
@@ -128,6 +130,9 @@ class ConfigHTTPServer:
             else:
                 self.robot.set_mode(modes)
                 await self._json(writer, 200, {"ok": True})
+
+        elif path == "/status" and method == "GET":
+            await self._json(writer, 200, self.robot.status_json())
 
         else:
             await self._json(writer, 404, {"error": "not found"})

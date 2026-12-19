@@ -324,3 +324,14 @@ def test_import_loads_no_native_code(monkeypatch):
     importlib.reload(L)
     assert L._yd_scan is None and loaded == []
     importlib.reload(L)                       # leave a clean module for other tests
+
+
+def test_alive_while_valid_packets_come():
+    lidar = make_lidar()
+    assert not lidar.alive()
+    lidar.feed(bytes([1, 2, 3]) * 20, lambda *_: None)
+    assert not lidar.alive()                     # junk is not a lidar
+    lidar.feed(YD_CAPTURED, lambda *_: None)
+    assert lidar.alive()
+    lidar._last_packet_ms -= 5000                # unplugged 5 s ago
+    assert not lidar.alive()

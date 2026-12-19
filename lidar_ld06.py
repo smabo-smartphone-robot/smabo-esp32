@@ -259,6 +259,7 @@ class Ld06:
         self._full = _LD_FULL
         self.protocol = None             # "ld06" or "ydlidar", once a valid packet is seen
         self._last_emit_ms = _ticks_ms()
+        self._last_packet_ms = None      # when the last valid packet came
         self.uart = self._open_uart()
 
     def _open_uart(self):
@@ -379,7 +380,13 @@ class Ld06:
             self._full = full
             self._prev_start = None
 
+    def alive(self, within_ms=2000):
+        """Whether valid packets are arriving (one came in the last ``within_ms``)."""
+        return (self._last_packet_ms is not None
+                and _ticks_diff(_ticks_ms(), self._last_packet_ms) <= within_ms)
+
     def _end_packet(self, start, publish):
+        self._last_packet_ms = _ticks_ms()
         # a revolution completes when the start angle wraps past 0 (e.g.
         # 355 -> 3 deg); a small step back (overlapping packets, a clone's
         # start-of-revolution packet) is not a wrap and would publish a
