@@ -133,11 +133,13 @@ mpremote connect /dev/ttyUSB0 repl
 | `robot.py` | オーケストレータ（サブシステムの起動停止・モード管理・受信指令の処理） |
 | `server_link.py` | サーバーとの通信（advertise / subscribe・publish・受信フレームの解釈） |
 | `protocol_gen.py` | トピック表とプロトコル番号（smabo-protocol の `gen.py` が生成。手で直さない） |
-| `pca9685.py` | PCA9685 PWM ドライバ（サーボ用 I2C） |
-| `servo_controller.py` | JointGroup（全サーボ共通） |
+| `servo_controller.py` | JointGroup（全サーボ共通。軌道・速さの上限・角度の範囲） |
+| `servo_pca9685.py` | サーボのドライバー: 角度 → PCA9685 のパルス |
+| `pca9685.py` | PCA9685 のチップの制御（I2C） |
 | `random_motion.py` | グループ単位のランダム動作 |
-| `dc_motors.py` | TB6612 差動駆動（cmd_vel受信・車輪速度制御・デッドマン停止） |
-| `encoder.py` | GPIO割り込みによるエンコーダカウント |
+| `dc_motors.py` | 差動駆動（cmd_vel受信・車輪速度制御・デッドマン停止） |
+| `motor_tb6612.py` | モーターのドライバー: デューティ → TB6612 のピン |
+| `encoder_irq.py` | エンコーダのドライバー: GPIO割り込みによるカウント |
 | `wheel_publisher.py` | エンコーダ → ホイール速度（/wheel_vel）送信 |
 | `lidar_ld06.py` | LD06 ライダ（UART直結）→ `/scan`（sensor_msgs/LaserScan）送信。Nav2 のセンサ入力 |
 | `sensors.py` | 自分で足した距離センサー → `/range`（sensor_msgs/Range）送信（[センサーを足す](#センサーを足す)） |
@@ -154,10 +156,10 @@ flowchart TB
   main --> robot["robot.py"]
   http --> cfg["config.py<br/>config.json"]
   robot --> link["server_link.py"] --> ws["ws_client.py"] <-->|WebSocket| srv["サーバー（smabo-app）"]
-  robot --> servo["servo_controller.py"] --> pca["pca9685.py<br/>サーボ"]
+  robot --> servo["servo_controller.py"] --> sdrv["servo_pca9685.py"] --> pca["pca9685.py<br/>サーボ"]
   robot --> rnd["random_motion.py"]
-  robot --> dc["dc_motors.py<br/>DCモータ"]
-  robot --> enc["encoder.py"]
+  robot --> dc["dc_motors.py"] --> mdrv["motor_tb6612.py<br/>DCモータ"]
+  robot --> enc["encoder_irq.py"]
   robot --> wheel["wheel_publisher.py<br/>/wheel_vel"]
   robot --> lidar["lidar_ld06.py<br/>/scan"]
   robot --> sens["sensors.py<br/>/range"] --> drv["sensor_〇〇.py<br/>自分で足すセンサー"]

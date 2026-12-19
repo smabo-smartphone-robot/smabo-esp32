@@ -21,13 +21,15 @@ class Cfg:
         self.dc.update(dc)
 
     def get(self, path, default=None):
+        if path == "dc":
+            return self.dc
         return self.dc.get(path.split(".", 1)[1], defaults_at(path, default))
 
 
 def wheel(motor):
     """Signed duty a motor is driving: +forward, -backward, 0 coast."""
-    sign = motor.in1.value() - motor.in2.value()
-    return sign * motor.pwm.duty()
+    sign = motor.hw.in1.value() - motor.hw.in2.value()
+    return sign * motor.hw.pwm.duty()
 
 
 @pytest.fixture
@@ -72,7 +74,7 @@ def test_stop_brakes_both_wheels_by_default(drive):
     drive.set_cmd_vel(0.3, 0.5)
     drive.stop()
     for m in (drive.left, drive.right):
-        assert (m.in1.value(), m.in2.value()) == (1, 1)        # TB6612 short brake
+        assert (m.hw.in1.value(), m.hw.in2.value()) == (1, 1)        # TB6612 short brake
 
 
 def test_stop_coasts_when_brake_is_off():
@@ -80,13 +82,13 @@ def test_stop_coasts_when_brake_is_off():
     d.set_cmd_vel(0.3, 0.5)
     d.stop()
     for m in (d.left, d.right):
-        assert (m.in1.value(), m.in2.value(), m.pwm.duty()) == (0, 0, 0)
+        assert (m.hw.in1.value(), m.hw.in2.value(), m.hw.pwm.duty()) == (0, 0, 0)
 
 
 def test_zero_command_brakes(drive):
     drive.set_cmd_vel(0.2, 0.0)
     drive.set_cmd_vel(0.0, 0.0)
-    assert (drive.left.in1.value(), drive.left.in2.value()) == (1, 1)
+    assert (drive.left.hw.in1.value(), drive.left.hw.in2.value()) == (1, 1)
 
 
 def test_kick_start_from_rest_then_commanded_duty(monkeypatch):
@@ -198,7 +200,7 @@ def test_never_drives_against_the_target_nor_brakes_while_moving(pi, monkeypatch
     now[0] = 500                           # kick over
     pi.update_speed(1.0, 1.0, 0.05)        # far too fast
     for m in (pi.left, pi.right):
-        assert (m.in1.value(), m.in2.value()) == (1, 0)    # forward, not braked
+        assert (m.hw.in1.value(), m.hw.in2.value()) == (1, 0)    # forward, not braked
         assert 0 < duty(m) < 0.05
 
 
@@ -207,9 +209,9 @@ def test_zero_command_brakes_with_speed_control(pi):
     pi.update_speed(0.0, 0.0, 0.05)
     pi.set_cmd_vel(0.0, 0.0)
     for m in (pi.left, pi.right):
-        assert (m.in1.value(), m.in2.value()) == (1, 1)
+        assert (m.hw.in1.value(), m.hw.in2.value()) == (1, 1)
     pi.update_speed(0.0, 0.0, 0.05)        # stays braked
-    assert (pi.left.in1.value(), pi.left.in2.value()) == (1, 1)
+    assert (pi.left.hw.in1.value(), pi.left.hw.in2.value()) == (1, 1)
 
 
 def test_speed_control_off_falls_back_to_open_loop():

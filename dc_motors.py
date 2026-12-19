@@ -1,11 +1,9 @@
-"""Differential-drive DC motor control via a TB6612FNG (or compatible).
+"""Differential drive: from cmd_vel to the duty of each wheel.
 
-Uses the ESP32 native LEDC PWM (machine.PWM) at ~1 kHz, kept separate from
-the PCA9685 servo PWM on purpose.  Consumes geometry_msgs/Twist (cmd_vel)
-and applies a dead-man timeout so the robot stops if commands stop arriving.
+Consumes geometry_msgs/Twist (cmd_vel) and applies a dead-man timeout so the
+robot stops if commands stop arriving. The motors themselves are driven by
+motor_tb6612.py.
 """
-
-from machine import Pin, PWM
 
 try:
     import uasyncio as asyncio
@@ -21,7 +19,8 @@ except AttributeError:
     _ticks_ms = lambda: int(time.time() * 1000)
     _ticks_diff = lambda a, b: a - b
 
-_DUTY_MAX = 1023  # 10-bit duty on ESP32 LEDC
+from motor_tb6612 import Motors
+
 _COAST = 0.001    # |duty| at or below this coasts the motor (see _Motor.drive)
 _HOLD_DUTY = 0.01  # smallest speed-control output: keeps the direction (no brake, no re-kick)
 _STOP_SPEED = 1e-4  # m/s; a wheel speed target below this means "stop"
@@ -73,28 +72,20 @@ def _with_min_duty(duty, min_duty):
 
 
 class _Motor:
-    """One H-bridge channel: two direction pins plus a PWM speed pin."""
+    """One wheel: direction, kick-start and stop, on top of the motor driver."""
 
-    def __init__(self, in1, in2, pwm_pin, freq, invert=False):
-        """Configure the direction pins and start the PWM at 0 % duty.
+    def __init__(self, hw, invert=False):
+        """Wrap one motor of the driver.
 
         Parameters
         ----------
-        in1 : int
-            GPIO number of the first H-bridge direction pin.
-        in2 : int
-            GPIO number of the second H-bridge direction pin.
-        pwm_pin : int
-            GPIO number driving the PWM speed input.
-        freq : int
-            PWM frequency in Hz.
+        hw : object
+            ``left`` or ``right`` of the driver's ``Motors`` (see
+            motor_tb6612.py): ``drive(duty)`` and ``stop(brake)``.
         invert : bool, optional
             If True, flip the sign of every drive command (default False).
         """
-        self.in1 = Pin(in1, Pin.OUT)
-        self.in2 = Pin(in2, Pin.OUT)
-        self.pwm = PWM(Pin(pwm_pin), freq=freq)
-        self.pwm.duty(0)
+        self.hw = hw
         self.invert = invert
         self._dir = 0                    # sign of the last drive, 0 = stopped
         self._kick_from = 0
@@ -133,55 +124,30 @@ class _Motor:
         mag = abs(value)
         if start_duty > mag and _ticks_diff(now, self._kick_from) < kick_ms:
             mag = start_duty
-        duty = _clamp(int(mag * _DUTY_MAX), 0, _DUTY_MAX)
-        if sign > 0:
-            self.in1.value(1)
-            self.in2.value(0)
-        else:
-            self.in1.value(0)
-            self.in2.value(1)
-        self.pwm.duty(duty)
+        self.hw.drive(sign * min(mag, 1.0))
 
     def stop(self, brake=False):
-        """Stop the motor: short-brake (both inputs high), or coast (both low).
-
-        Returns
-        -------
-        None
-        """
+        """Stop the motor: short-brake, or coast."""
         self._dir = 0
-        if brake:
-            # TB6612FNG: IN1 = IN2 = H shorts the motor whatever PWM is
-            self.in1.value(1)
-            self.in2.value(1)
-            self.pwm.duty(_DUTY_MAX)
-        else:
-            self.in1.value(0)
-            self.in2.value(0)
-            self.pwm.duty(0)
+        self.hw.stop(brake)
 
 
 class DiffDrive:
     """Two-wheel differential drive controlled by geometry_msgs/Twist."""
 
     def __init__(self, cfg):
-        """Build both motors from the ``dc`` config section and enable STBY.
+        """Build both wheels from the ``dc`` config section.
 
         Parameters
         ----------
         cfg : config.Config
             The shared configuration instance; the ``dc`` section supplies
-            pins, PWM frequency and inversion flags.
+            the motor driver's settings (pins, PWM frequency) and the inversion flags.
         """
         self.cfg = cfg
-        p = cfg.get("dc.pins")
-        freq = cfg.get("dc.pwm_freq")
-        self.stby = Pin(p["stby"], Pin.OUT)
-        self.stby.value(1)
-        self.left = _Motor(p["ain1"], p["ain2"], p["pwma"], freq,
-                           cfg.get("dc.invert_left"))
-        self.right = _Motor(p["bin1"], p["bin2"], p["pwmb"], freq,
-                            cfg.get("dc.invert_right"))
+        motors = Motors(cfg.get("dc"))
+        self.left = _Motor(motors.left, cfg.get("dc.invert_left"))
+        self.right = _Motor(motors.right, cfg.get("dc.invert_right"))
         self._last_cmd_ms = _ticks_ms()
         # Wheel speed control (encoder_drive): target wheel speeds in m/s and
         # the PI integrators, in duty units. See update_speed().

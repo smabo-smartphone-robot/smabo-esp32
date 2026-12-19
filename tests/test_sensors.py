@@ -49,7 +49,7 @@ def driver(monkeypatch):
 
 def _robot(tmp_path, entries):
     ws = _Ws()
-    robot = Robot(Config(str(tmp_path / "config.json")), pca=None, ws=ws)
+    robot = Robot(Config(str(tmp_path / "config.json")), servos=None, ws=ws)
     robot.cfg.update({"sensors": entries, "modes": {"servos": False}})
     return robot, ws
 

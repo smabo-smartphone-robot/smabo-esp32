@@ -76,20 +76,20 @@ def drop_masked_wifi_password(patch):
 class Robot:
     """Top-level orchestrator: owns subsystems, tasks, and message dispatch."""
 
-    def __init__(self, config, pca, ws):
+    def __init__(self, config, servos, ws):
         """Store dependencies and initialise empty subsystem/task state.
 
         Parameters
         ----------
         config : config.Config
             The shared configuration instance.
-        pca : pca9685.PCA9685
+        servos : servo_pca9685.Servos
             The servo PWM controller shared by all joints.
         ws : ws_client.WSClient
             The WebSocket client to the server, used to send outbound messages.
         """
         self.cfg = config
-        self.pca = pca
+        self.servos = servos
         self.ws = ws
         self.link = ServerLink(ws)
         self._protocol_warning = None   # last /server/info mismatch (warn once)
@@ -182,7 +182,7 @@ class Robot:
         modes = self.cfg.get("modes") or {}
         enc = self.encoders if modes.get("encoder_drive") else None
         return {
-            "servo_driver": self.pca is not None and self.pca.alive(),
+            "servo_driver": self.servos is not None and self.servos.alive(),
             "lidar": self.lidar.alive() if self.lidar is not None else None,
             "encoders": {
                 "left":  True if enc and enc[0].moved else None,
@@ -281,7 +281,7 @@ class Robot:
             self._kill(name)
 
     # ------------------------------------------------------------------ #
-    # servo subsystem (all PCA9685 joints: head, hands, arm, …)
+    # servo subsystem (all joints: head, hands, arm, …)
     # ------------------------------------------------------------------ #
     def _teardown_servos(self):
         """Cancel all servo tasks and drop the JointGroup / RandomMotion.
@@ -313,11 +313,11 @@ class Robot:
         None
         """
         if on:
-            if self.pca is None:
+            if self.servos is None:
                 print("サーボ: PCA9685未接続のためスキップします")
                 return
             if self.servo_group is None:
-                self.servo_group   = JointGroup(self.pca, self.cfg.get("servos.joints"))
+                self.servo_group   = JointGroup(self.servos, self.cfg.get("servos.joints"))
                 self.random_motion = RandomMotion(self.servo_group, self.cfg)
             self._spawn("servo_follower", self.servo_group.run())
             self._spawn("servo_persist",  self._persist_angles_task())
@@ -369,12 +369,10 @@ class Robot:
         self.drive.set_closed_loop(with_encoder)
         self._spawn("drive_wd", self.drive.watchdog_task())
         if with_encoder:
-            from encoder import QuadEncoder
+            from encoder_irq import Encoder
             if self.encoders is None:
-                el = self.cfg.get("encoder.left")
-                er = self.cfg.get("encoder.right")
-                self.encoders  = (QuadEncoder(el["a"], el["b"]),
-                                  QuadEncoder(er["a"], er["b"]))
+                self.encoders  = (Encoder(self.cfg.get("encoder.left")),
+                                  Encoder(self.cfg.get("encoder.right")))
                 self.wheel_pub = WheelPublisher(self.cfg, self.encoders[0], self.encoders[1],
                                                 self.drive.update_speed)
             self._spawn("odom", self.wheel_pub.run(self.publish))
