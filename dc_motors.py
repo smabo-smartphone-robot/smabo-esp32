@@ -1,8 +1,8 @@
 """Differential drive: from cmd_vel to the duty of each wheel.
 
 Consumes geometry_msgs/Twist (cmd_vel) and applies a dead-man timeout so the
-robot stops if commands stop arriving. The motors themselves are driven by
-motor_tb6612.py.
+robot stops if commands stop arriving. The motors themselves are driven by the
+motor driver (motor_tb6612.py, or the one named in ``dc.driver``).
 """
 
 try:
@@ -19,7 +19,7 @@ except AttributeError:
     _ticks_ms = lambda: int(time.time() * 1000)
     _ticks_diff = lambda a, b: a - b
 
-from motor_tb6612 import Motors
+import drivers
 
 _COAST = 0.001    # |duty| at or below this coasts the motor (see _Motor.drive)
 _HOLD_DUTY = 0.01  # smallest speed-control output: keeps the direction (no brake, no re-kick)
@@ -87,6 +87,7 @@ class _Motor:
         """
         self.hw = hw
         self.invert = invert
+        self.error = None                # what the driver raised last (see DiffDrive._check)
         self._dir = 0                    # sign of the last drive, 0 = stopped
         self._kick_from = 0
 
@@ -124,12 +125,18 @@ class _Motor:
         mag = abs(value)
         if start_duty > mag and _ticks_diff(now, self._kick_from) < kick_ms:
             mag = start_duty
-        self.hw.drive(sign * min(mag, 1.0))
+        try:
+            self.hw.drive(sign * min(mag, 1.0))
+        except Exception as e:
+            self.error = e
 
     def stop(self, brake=False):
         """Stop the motor: short-brake, or coast."""
         self._dir = 0
-        self.hw.stop(brake)
+        try:
+            self.hw.stop(brake)
+        except Exception as e:
+            self.error = e
 
 
 class DiffDrive:
@@ -145,7 +152,7 @@ class DiffDrive:
             the motor driver's settings (pins, PWM frequency) and the inversion flags.
         """
         self.cfg = cfg
-        motors = Motors(cfg.get("dc"))
+        motors = drivers.load("motor", cfg.get("dc.driver") or "tb6612")(cfg.get("dc"))
         self.left = _Motor(motors.left, cfg.get("dc.invert_left"))
         self.right = _Motor(motors.right, cfg.get("dc.invert_right"))
         self._last_cmd_ms = _ticks_ms()
@@ -157,6 +164,33 @@ class DiffDrive:
         # |integrator| each wheel needed when it last ran: friction learned on
         # the robot, used to start the next run near the right duty
         self._learned = [0.0, 0.0]
+        self.on_problem = None      # called with the exception when the motor driver fails, None when it works again
+        self._told = False
+        self._blind = False         # the encoders failed: see set_feedback()
+
+    def _check(self):
+        """A motor that did not take its command stops both, so the robot does
+        not go round on the other wheel. The next command tries again."""
+        e = self.left.error or self.right.error
+        if e is None:
+            if self._told:
+                self._told = False
+                if self.on_problem:
+                    self.on_problem(None)
+            return
+        self.stop()
+        self.left.error = self.right.error = None
+        if not self._told:
+            self._told = True
+            if self.on_problem:
+                self.on_problem(e)
+
+    def set_feedback(self, ok):
+        """Whether the encoders can be read. Under speed control the robot does
+        not move without them."""
+        if not ok and not self._blind and self._speed_control():
+            self.stop()
+        self._blind = not ok
 
     def set_closed_loop(self, on):
         """Switch between open-loop duty mixing and encoder speed control.
@@ -218,7 +252,10 @@ class DiffDrive:
         v_l = linear_x - angular_z * sep / 2.0
         v_r = linear_x + angular_z * sep / 2.0
         if self._speed_control():
+            if self._blind:
+                return
             self._set_target(v_l, v_r)   # dc.trim is applied to the measured speeds
+            self._check()
             return
         trim = self.cfg.get("dc.trim")
         v_l, v_r = v_l * (1.0 - trim), v_r * (1.0 + trim)
@@ -228,6 +265,7 @@ class DiffDrive:
         brake = self.cfg.get("dc.brake")
         self.left.drive(_with_min_duty(_clamp(v_l / norm, -1.0, 1.0), min_duty), start, kick, brake)
         self.right.drive(_with_min_duty(_clamp(v_r / norm, -1.0, 1.0), min_duty), start, kick, brake)
+        self._check()
 
     def _set_target(self, v_l, v_r):
         """Set the wheel speed targets (m/s); start or stop the wheels at once.
@@ -303,6 +341,7 @@ class DiffDrive:
             if duty * sign < _HOLD_DUTY:
                 duty = _HOLD_DUTY * sign
             self._drive(motor, duty)
+        self._check()
 
     def stop(self):
         """Stop both wheels: short-brake by default (``dc.brake``), else coast.

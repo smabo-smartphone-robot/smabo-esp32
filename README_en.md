@@ -135,6 +135,9 @@ If it cannot join Wi-Fi at startup, the ESP32 advertises over Bluetooth as `smab
 | `encoder_irq.py` | Encoder driver: counting with GPIO interrupts |
 | `wheel_publisher.py` | Encoders → wheel speeds (/wheel_vel) |
 | `lidar_ld06.py` | LD06 LiDAR (UART direct) → `/scan` (sensor_msgs/LaserScan). Sensor input for Nav2 |
+| `drivers.py` | Loads the driver of a part by the name in the settings ([Using other motors, servos, encoders or lidars](#using-other-motors-servos-encoders-or-lidars)) |
+| `servo_bank.py` | Brings the servo drivers in use together (each joint can have its own) |
+| `motor_example.py`, `servo_example.py`, `encoder_example.py`, `lidar_example.py` | Templates for motor, servo, encoder and lidar drivers |
 | `sensors.py` | Distance sensors you add → `/range` (sensor_msgs/Range) ([Adding a sensor](#adding-a-sensor)) |
 | `sensor_example.py` | Template for a distance sensor driver |
 
@@ -148,7 +151,7 @@ flowchart TB
   main --> robot["robot.py"]
   http --> cfg["config.py<br/>config.json"]
   robot --> link["server_link.py"] --> ws["ws_client.py"] <-->|WebSocket| srv["server (smabo-app)"]
-  robot --> servo["servo_controller.py"] --> sdrv["servo_pca9685.py"] --> pca["pca9685.py<br/>servos"]
+  robot --> servo["servo_controller.py"] --> bank["servo_bank.py"] --> sdrv["servo_pca9685.py"] --> pca["pca9685.py<br/>servos"]
   robot --> rnd["random_motion.py"]
   robot --> dc["dc_motors.py"] --> mdrv["motor_tb6612.py<br/>DC motors"]
   robot --> enc["encoder_irq.py"]
@@ -254,6 +257,40 @@ the speed commanded by `cmd_vel` (at the same 20 Hz as `/wheel_vel`).
 
 TT gear motors cannot turn continuously at very low speed (wheel 10 rpm or less), so near that speed
 they alternate between turning and stopping, averaging out to the commanded speed.
+
+## Using other motors, servos, encoders or lidars
+
+Parts other than smabo's own need one file and a setting. No other file of smabo, nor the server, changes.
+Speed control, the stop when commands end, trajectories, angle ranges and speed limits work the same with any part.
+
+| Part | Standard | Setting | Template → your file |
+|---|---|---|---|
+| Motors | `tb6612` (TB6612FNG) | `dc.driver` | `motor_example.py` → `motor_<name>.py` |
+| Servos | `pca9685` (PCA9685) | `servos.driver`, or `servos.joints.<joint>.driver` for one joint | `servo_example.py` → `servo_<name>.py` |
+| Encoders | `irq` (A/B read by GPIO) | `encoder.driver` | `encoder_example.py` → `encoder_<name>.py` |
+| Lidar | `ld06` (LD06 / LD19 / YDLIDAR type) | `lidar.driver` | `lidar_example.py` → `lidar_<name>.py` |
+
+1. Copy the template and write the two parts marked `---` for your hardware.
+2. Put its name in `config.json`. Values your driver needs, such as pins or an address, go in the same place.
+
+```json
+"dc": {"driver": "mine", "left_pins": [32, 33], "right_pins": [25, 26]}
+```
+
+3. Send the files and restart.
+
+```bash
+mpremote connect /dev/ttyUSB0 cp motor_mine.py config.json :
+mpremote connect /dev/ttyUSB0 reset
+```
+
+- Without `driver` the standard part is used, so an existing `config.json` works as it is.
+- When a driver does not work, only that part is left out and smabo-web gets a notice. If one motor fails, both stop. If the encoders cannot be read under speed control, the robot stops driving.
+- `lidar.driver` can be changed without a restart (a newly sent file needs one). Changing any other `driver` with `POST /config` restarts the ESP32 by itself.
+
+**Servos that tell their angle** (serial bus servos, for example): write `read()` in the driver, and the real angle is sent on `/joint_states` and used by the server (`reads_position` in `/joints` becomes `true`).
+At start-up such a joint stays where it is instead of going to the last commanded angle. While the angle cannot be read, the joint is left out of `/joint_states`.
+Servos on the PCA9685 send no angle back, so the commanded angle is reported, as before.
 
 ## Adding a sensor
 

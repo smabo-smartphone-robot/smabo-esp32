@@ -119,6 +119,8 @@ DEFAULTS = {
     # -----------------------------------------------------------------------
     "servos": {
         "behavior": "manual",   # "manual" | "random"
+        # servo_<driver>.py; a joint may name its own with "driver"
+        "driver": "pca9685",
         "joints": {
             # ch 0-1: hand (2 servos)
             "left_hand":   _servo(0, -90, 90, 0,   0),
@@ -138,6 +140,7 @@ DEFAULTS = {
     },
 
     "dc": {
+        "driver": "tb6612",        # motor_<driver>.py; it reads "pins" and "pwm_freq"
         # Default targets the classic (non-S3) ESP32 DevKit. These 7 pads sit
         # in one contiguous run on the left header, so a ribbon of still-joined
         # jumper wires plugs straight across the TB6612FNG control header in the
@@ -179,6 +182,7 @@ DEFAULTS = {
     },
 
     "encoder": {
+        "driver": "irq",           # encoder_<driver>.py; it reads "left" and "right"
         # Classic ESP32 DevKitC: the four GPIOs next to TX/RX on the right
         # header (23, 22, 21, 19), so one ribbon of jumper wires reaches both
         # encoders. For ESP32-S3 apply a config.json from configs/ instead.
@@ -209,6 +213,7 @@ DEFAULTS = {
     # only transmits) but is set so the UART does not grab its default TX pin.
     # -----------------------------------------------------------------------
     "lidar": {
+        "driver": "ld06",          # lidar_<driver>.py
         "uart": 2,
         "rx": 4,
         "tx": 0,

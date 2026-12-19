@@ -20,17 +20,19 @@ from servo_controller import JointGroup
 from random_motion import RandomMotion
 from dc_motors import DiffDrive
 from wheel_publisher import WheelPublisher
-from lidar_ld06 import Ld06
+import drivers
 import sensors
 from server_link import ServerLink
 
-def _reboot_reasons(config_dict):
+def _reboot_reasons(config_dict, current=None):
     """Find config keys in a patch that require a full hardware reboot.
 
     Parameters
     ----------
     config_dict : dict
         A ``set_config`` patch (nested overrides).
+    current : dict, optional
+        The settings now: a driver named again as it is needs no reboot.
 
     Returns
     -------
@@ -49,7 +51,22 @@ def _reboot_reasons(config_dict):
         for side in ("left", "right"):
             if side in enc:
                 reasons.append("encoder.%s" % side)
+    current = current or {}
+    for key in ("dc", "encoder", "servos"):
+        if _changes_driver(config_dict.get(key), current.get(key) or {}):
+            reasons.append("%s.driver" % key)
+    new = config_dict.get("servos")
+    new = new.get("joints") if isinstance(new, dict) else None
+    if isinstance(new, dict):
+        old = (current.get("servos") or {}).get("joints") or {}
+        if any(_changes_driver(s, old.get(n) or {}) for n, s in new.items()):
+            reasons.append("servos.joints.driver")
     return reasons
+
+
+def _changes_driver(patch, current):
+    return (isinstance(patch, dict) and "driver" in patch
+            and patch["driver"] != current.get("driver"))
 
 
 
@@ -83,8 +100,8 @@ class Robot:
         ----------
         config : config.Config
             The shared configuration instance.
-        servos : servo_pca9685.Servos
-            The servo PWM controller shared by all joints.
+        servos : servo_bank.ServoBank
+            The servo drivers shared by all joints.
         ws : ws_client.WSClient
             The WebSocket client to the server, used to send outbound messages.
         """
@@ -104,6 +121,14 @@ class Robot:
         self._drive_mode   = None   # "encoder" | "dc" | None: what apply_modes last started
 
         self._tasks = {}
+        self._problems = {}         # part -> why it does not work (told on every connect)
+        if servos is not None:
+            servos.on_problem = lambda name, e: self._problem("servo " + name, e)
+            for name, e in getattr(servos, "failed", {}).items():
+                if name == "pca9685" and isinstance(e, OSError):
+                    print("PCA9685: 未接続のためサーボ機能を無効化します ({})".format(e))
+                else:
+                    self._problem("servo " + name, e)
 
     # ------------------------------------------------------------------ #
     # helpers
@@ -116,15 +141,45 @@ class Robot:
         """Send a human-readable notice to smabo-web via the server."""
         self.link.notice(message)
 
+    def _problem(self, part, e):
+        """A part does not work (``e``): say so, and go on without it. None: it works again."""
+        if e is None:
+            self._problems.pop(part, None)
+            return
+        text = "%s does not work: %r" % (part, e)
+        if self._problems.get(part) == text:
+            return
+        self._problems[part] = text
+        print(text)
+        self._notice(text)
+
+    def _config_for_server(self):
+        """The settings, with ``reads_position`` on the joints whose servos tell
+        their angle (the server then takes /joint_states as measured)."""
+        data = self.cfg.data
+        joints = (data.get("servos") or {}).get("joints") or {}
+        reads = getattr(self.servos, "reads", None)
+        if reads is None or not any(reads(s) for s in joints.values()):
+            return data
+        data = dict(data)
+        data["servos"] = dict(data["servos"])
+        data["servos"]["joints"] = {
+            n: dict(s, reads_position=True) if reads(s) else s for n, s in joints.items()}
+        return data
+
     def sync_config_to_server(self):
         """Send the config snapshot to the server (its odometry needs the wheel
         geometry / covariance / frame names). Called on every server (re)connect
         and after each REST config/mode change."""
-        self.link.send_config(self.cfg.data)
+        self.link.send_config(self._config_for_server())
 
     def on_server_connect(self):
         """WSClient ``on_connect`` hook: advertise, subscribe, send config."""
-        self.link.handshake(self.cfg.data, self.config_url())
+        self.link.handshake(self._config_for_server(), self.config_url())
+        if self._lidar_alive():
+            self._problem("lidar driver", None)
+        for text in self._problems.values():
+            self._notice(text)
 
     def config_url(self):
         """Our REST base URL (``http://<STA ip>:<http.port>``), or None offline."""
@@ -175,7 +230,7 @@ class Robot:
         Returns
         -------
         dict
-            ``servo_driver`` (PCA9685 on I2C), ``lidar`` (its packets arrive),
+            ``servo_driver`` (the servo drivers answer), ``lidar`` (its data arrives),
             ``encoders`` (``{"left", "right"}``: have counted since the mode
             was turned on), ``sensors`` (the user's, by name) and ``modes``.
         """
@@ -183,10 +238,10 @@ class Robot:
         enc = self.encoders if modes.get("encoder_drive") else None
         return {
             "servo_driver": self.servos is not None and self.servos.alive(),
-            "lidar": self.lidar.alive() if self.lidar is not None else None,
+            "lidar": self._lidar_alive() if modes.get("lidar") else None,
             "encoders": {
-                "left":  True if enc and enc[0].moved else None,
-                "right": True if enc and enc[1].moved else None,
+                "left":  True if enc and getattr(enc[0], "moved", False) else None,
+                "right": True if enc and getattr(enc[1], "moved", False) else None,
             },
             "sensors": {s.name: s.ok for s in self.sensors},
             "modes": modes,
@@ -313,11 +368,12 @@ class Robot:
         None
         """
         if on:
-            if self.servos is None:
-                print("サーボ: PCA9685未接続のためスキップします")
+            joints = self.servos.joints(self.cfg.get("servos.joints")) if self.servos else {}
+            if not joints:
+                print("サーボ: 使えるサーボドライバーがないためスキップします")
                 return
             if self.servo_group is None:
-                self.servo_group   = JointGroup(self.servos, self.cfg.get("servos.joints"))
+                self.servo_group   = JointGroup(self.servos, joints)
                 self.random_motion = RandomMotion(self.servo_group, self.cfg)
             self._spawn("servo_follower", self.servo_group.run())
             self._spawn("servo_persist",  self._persist_angles_task())
@@ -361,21 +417,40 @@ class Robot:
 
         Returns
         -------
-        None
+        bool
+            False when a driver does not start: the robot does not drive then.
         """
-        if self.drive is None:
-            self.drive = DiffDrive(self.cfg)
+        part = "motor driver"
+        try:
+            if self.drive is None:
+                self.drive = DiffDrive(self.cfg)
+                self.drive.on_problem = lambda e: self._problem("motor driver", e)
+            self._problems.pop(part, None)
+            part = "encoder driver"
+            if with_encoder and self.encoders is None:
+                Encoder = drivers.load("encoder", self.cfg.get("encoder.driver") or "irq")
+                self.encoders = (Encoder(self.cfg.get("encoder.left")),
+                                 Encoder(self.cfg.get("encoder.right")))
+                self._problems.pop(part, None)
+        except Exception as e:
+            self._problem(part, e)
+            self._teardown_drive()
+            return False
         # encoder_drive regulates wheel speed from the encoders; dc_drive is open loop
         self.drive.set_closed_loop(with_encoder)
         self._spawn("drive_wd", self.drive.watchdog_task())
         if with_encoder:
-            from encoder_irq import Encoder
-            if self.encoders is None:
-                self.encoders  = (Encoder(self.cfg.get("encoder.left")),
-                                  Encoder(self.cfg.get("encoder.right")))
+            if self.wheel_pub is None:
                 self.wheel_pub = WheelPublisher(self.cfg, self.encoders[0], self.encoders[1],
-                                                self.drive.update_speed)
+                                                self.drive.update_speed, self._encoders_read)
             self._spawn("odom", self.wheel_pub.run(self.publish))
+        return True
+
+    def _encoders_read(self, error):
+        """WheelPublisher: the encoders could be read, or not (the exception)."""
+        if self.drive is not None:
+            self.drive.set_feedback(error is None)
+        self._problem("encoder driver", error)
 
     def disable_drive(self):
         """Stop drive tasks and motors but keep the DiffDrive object for reuse.
@@ -395,9 +470,40 @@ class Robot:
     def _teardown_lidar(self):
         """Cancel the scan task and release the LD06 UART."""
         self._kill("scan")
-        if self.lidar is not None:
-            self.lidar.deinit()
-        self.lidar = None
+        self._drop_lidar()
+
+    def _drop_lidar(self):
+        lidar, self.lidar = self.lidar, None
+        try:
+            if hasattr(lidar, "deinit"):
+                lidar.deinit()
+        except Exception as e:
+            print("lidar: deinit failed:", e)
+
+    def _open_lidar(self):
+        try:
+            self.lidar = drivers.load("lidar", self.cfg.get("lidar.driver") or "ld06")(self.cfg)
+        except Exception as e:
+            self._problem("lidar driver", e)
+
+    def _lidar_alive(self):
+        try:
+            return self.lidar is not None and bool(self.lidar.alive())
+        except Exception:
+            return False
+
+    async def _lidar_task(self):
+        """Run the lidar's driver; one that fails is started again."""
+        while True:
+            if self.lidar is None:
+                self._open_lidar()
+            if self.lidar is not None:
+                try:
+                    await self.lidar.run(self.publish)
+                except Exception as e:
+                    self._problem("lidar driver", e)
+                    self._drop_lidar()
+            await asyncio.sleep(2)
 
     def enable_lidar(self, on):
         """Start or tear down the LD06 /scan publisher.
@@ -409,8 +515,8 @@ class Robot:
         """
         if on:
             if self.lidar is None:
-                self.lidar = Ld06(self.cfg)
-            self._spawn("scan", self.lidar.run(self.publish))
+                self._open_lidar()
+            self._spawn("scan", self._lidar_task())
         else:
             self._teardown_lidar()
 
@@ -457,8 +563,8 @@ class Robot:
                       else "dc" if modes.get("dc_drive") else None)
         if drive_mode != self._drive_mode:
             self.disable_drive()
-            if drive_mode is not None:
-                self.enable_drive(with_encoder=(drive_mode == "encoder"))
+            if drive_mode is not None and not self.enable_drive(with_encoder=(drive_mode == "encoder")):
+                drive_mode = None            # the next change of modes tries again
             self._drive_mode = drive_mode
 
         self.cfg.update({"modes": modes})
@@ -655,7 +761,7 @@ class Robot:
             if isinstance(joints_patch, dict):
                 self.servo_group.inject_current_for_disable(joints_patch)
 
-        reasons = _reboot_reasons(config_dict)
+        reasons = _reboot_reasons(config_dict, self.cfg.data)
 
         self.cfg.update(config_dict)
         self.cfg.save_now()  # flush immediately; debounce only applies to angle persist

@@ -45,6 +45,8 @@ class FakePWM:
             return self._duty
         self._duty = d
 
+    duty_u16 = duty
+
 
 class FakeI2C:
     """One device with byte registers; ``writes`` keeps what was sent to it."""

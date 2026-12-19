@@ -35,10 +35,12 @@ def trimmed(v_l, v_r, trim):
 class WheelPublisher:
     """Reads encoders and publishes /wheel_vel for server-side integration."""
 
-    def __init__(self, cfg, enc_left, enc_right, on_measure=None):
-        """``on_measure(left, right, dt)`` gets every sample (wheel speed control)."""
+    def __init__(self, cfg, enc_left, enc_right, on_measure=None, on_read=None):
+        """``on_measure(left, right, dt)`` gets every sample (wheel speed control);
+        ``on_read(error)`` the exception when the encoders cannot be read, else None."""
         self.cfg       = cfg
         self.on_measure = on_measure
+        self.on_read = on_read
         self.enc_left  = enc_left
         self.enc_right = enc_right
         self._last_ms  = _ticks_ms()
@@ -61,8 +63,16 @@ class WheelPublisher:
                 continue
 
             mpc = self._meters_per_count()
-            d_l = self.enc_left.read_and_reset()  * mpc
-            d_r = self.enc_right.read_and_reset() * mpc
+            try:
+                d_l = self.enc_left.read_and_reset()  * mpc
+                d_r = self.enc_right.read_and_reset() * mpc
+            except Exception as e:
+                # nothing is published: 0 would mean that the wheels stand still
+                if self.on_read is not None:
+                    self.on_read(e)
+                continue
+            if self.on_read is not None:
+                self.on_read(None)
 
             v_l, v_r = trimmed(d_l / actual_dt, d_r / actual_dt, self.cfg.get("dc.trim"))
             if self.on_measure is not None:

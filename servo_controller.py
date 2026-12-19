@@ -1,7 +1,7 @@
 """Generic servo-joint controller.
 
 All joints (head, hands, arm, …) share this one class; the servos themselves
-are moved by the servo driver (servo_pca9685.py).
+are moved by the servo drivers (servo_bank.py).
 Single-point and multi-point JointTrajectory messages are handled uniformly
 via load_trajectory() so that MoveIt2 can drive the arm through smooth,
 time-respecting motions.
@@ -64,8 +64,9 @@ class JointGroup:
 
         Parameters
         ----------
-        servos : servo_pca9685.Servos
-            The servo driver: ``write(spec, angle)`` and ``off(spec)``.
+        servos : servo_bank.ServoBank
+            The servo drivers: ``write(spec, angle)``, ``off(spec)`` and, for
+            servos that tell their angle, ``reads(spec)`` and ``read(spec)``.
         joints : dict
             Mapping of joint name to servo spec dict (see ``config._servo``).
         """
@@ -85,12 +86,29 @@ class JointGroup:
             self._current[name] = init
             if spec.get("enabled", True):
                 restore = float(spec.get("last_angle", init))
+                # a servo that tells its angle stays where it is: it may have
+                # been moved by hand, and would jump
+                if self._reads(spec):
+                    here = self._read(name)
+                    if here is not None:
+                        restore = here
                 self._target[name] = restore
                 self._apply(name, restore)
             else:
                 self.servos.off(spec)
 
     # -- low level ---------------------------------------------------------
+    def _reads(self, spec):
+        return hasattr(self.servos, "reads") and self.servos.reads(spec)
+
+    def _read(self, name):
+        """Where the joint really is (deg); None when the servo did not answer."""
+        spec = self.joints[name]
+        angle = self.servos.read(spec)
+        if angle is not None and spec.get("invert", False):
+            angle = spec["min_angle"] + spec["max_angle"] - angle
+        return angle
+
     def _apply(self, name, angle_deg):
         """Clamp an angle and send it to the servo.
 
@@ -250,14 +268,24 @@ class JointGroup:
 
     # -- state query -------------------------------------------------------
     def get_state(self):
-        """Return the current commanded angle of every joint, in radians.
+        """Return the angle of every joint, in radians.
+
+        Where the joint is when its servo can tell (left out while it does not
+        answer), else where it was last told to be.
 
         Returns
         -------
         dict
             Mapping of joint name to current angle in radians.
         """
-        return {n: a * math.pi / 180.0 for n, a in self._current.items()}
+        out = {}
+        for n, a in self._current.items():
+            if self._reads(self.joints[n]):
+                a = self._read(n)
+                if a is None:
+                    continue
+            out[n] = a * math.pi / 180.0
+        return out
 
     # -- async run loop ----------------------------------------------------
     async def run(self, dt=0.02):

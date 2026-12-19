@@ -3,7 +3,7 @@
 Boot order:
   1. load persistent config
   2. bring up WiFi (+ keepalive); if it fails, offer Wi-Fi setup over BLE
-  3. start the servo driver (I2C + PCA9685)
+  3. start the servo driver (PCA9685 on I2C, or the ones in the settings)
   4. connect to smabo-app as a WebSocket client
   5. build the Robot orchestrator and enable the configured modes
   6. run the asyncio event loop forever
@@ -15,7 +15,7 @@ except ImportError:
     import asyncio
 
 from config import Config
-from servo_pca9685 import Servos
+from servo_bank import ServoBank
 from ws_client import WSClient
 from http_server import ConfigHTTPServer
 from robot import Robot
@@ -28,12 +28,8 @@ async def amain():
 
     sta = await wifi_manager.connect(cfg)
 
-    # servo driver (shared by all joints)
-    try:
-        servos = Servos(cfg)
-    except (OSError, ValueError) as e:
-        print("PCA9685: 未接続のためサーボ機能を無効化します ({})".format(e))
-        servos = None
+    # servo drivers (shared by all joints)
+    servos = ServoBank(cfg)
 
     robot_ref = {}
 
