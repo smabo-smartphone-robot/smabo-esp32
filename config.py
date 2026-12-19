@@ -226,6 +226,21 @@ DEFAULTS = {
         "clockwise": True,
         "angle_offset": 0.0,
     },
+
+    # -----------------------------------------------------------------------
+    # Distance sensors of your own → /range (sensors.py, sensor_example.py).
+    # The server stops the LLM's `move` before what they see. name → entry:
+    #   "front": {
+    #       "driver": "mytof",      # sensor_mytof.py
+    #       "x": 0.07, "y": 0.0,    # where it sits: m from base_link, front and left positive
+    #       "yaw_deg": 0.0,         # which way it looks, left positive (180 = back)
+    #       "max_range": 2.0,       # m
+    #       # optional: "fov_deg", "min_range", "rate" (Hz, 5 or more),
+    #       # "radiation_type", "enabled", and whatever the driver needs (pins ...)
+    #   }
+    # Changes apply without a reboot; a new driver file needs one.
+    # -----------------------------------------------------------------------
+    "sensors": {},
 }
 
 

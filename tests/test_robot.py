@@ -69,3 +69,56 @@ def test_switching_drive_mode_restarts_the_drive(tmp_path):
         assert r.drive.closed_loop and "odom" in r._tasks
         r.apply_modes({})
     asyncio.run(run())
+
+
+# ---------------------------------------------------------------------------
+# GET /status: which parts answer
+# ---------------------------------------------------------------------------
+class _FakePca:
+    def __init__(self, answers):
+        self.answers = answers
+
+    def alive(self):
+        return self.answers
+
+
+def test_status_tells_missing_parts_from_unknown_ones(tmp_path):
+    async def run():
+        r = _robot(tmp_path)
+        s = r.status_json()
+        assert s["servo_driver"] is False                         # no PCA9685 at start-up
+        assert s["lidar"] is None                                 # its mode is off
+        assert s["encoders"] == {"left": None, "right": None}
+        r.apply_modes({"encoder_drive": True, "lidar": True})
+        r.encoders[0]._count = 5
+        r.encoders[0].read_and_reset()
+        s = r.status_json()
+        assert s["lidar"] is False                                # on, but no packets
+        assert s["encoders"] == {"left": True, "right": None}     # the right has not turned
+        assert s["modes"]["encoder_drive"] is True
+        r.pca = _FakePca(True)
+        assert r.status_json()["servo_driver"] is True
+        r.pca = _FakePca(False)                                   # unplugged while running
+        assert r.status_json()["servo_driver"] is False
+        r.apply_modes({})
+    asyncio.run(run())
+
+
+def test_status_over_http(tmp_path):
+    from http_server import ConfigHTTPServer
+
+    sent = []
+
+    class _Writer:
+        def write(self, data):
+            sent.append(data)
+
+        async def drain(self):
+            pass
+
+    async def run():
+        await ConfigHTTPServer(_robot(tmp_path))._route(_Writer(), "GET", "/status?x=1", b"")
+    asyncio.run(run())
+    import json
+    assert sent[0].startswith(b"HTTP/1.1 200")
+    assert json.loads(sent[1])["servo_driver"] is False

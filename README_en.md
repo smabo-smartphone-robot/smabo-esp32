@@ -34,6 +34,12 @@ flowchart LR
 ```
 
 
+## What it drives
+
+From the left: hands, neck, mobile robot with encoders, robot arm, and navigation (with a LiDAR). How to build and wire them is in the [guides](https://smabo-smartphone-robot.github.io/en/).
+
+![Robots the ESP32 drives](docs/images/robots.jpg)
+
 ## Requirements
 
 - ESP32 (DevKit / S3)
@@ -122,6 +128,8 @@ If it cannot join Wi-Fi at startup, the ESP32 advertises over Bluetooth as `smab
 | `encoder.py` | Encoder counting with GPIO interrupts |
 | `wheel_publisher.py` | Encoders → wheel speeds (/wheel_vel) |
 | `lidar_ld06.py` | LD06 LiDAR (UART direct) → `/scan` (sensor_msgs/LaserScan). Sensor input for Nav2 |
+| `sensors.py` | Distance sensors you add → `/range` (sensor_msgs/Range) ([Adding a sensor](#adding-a-sensor)) |
+| `sensor_example.py` | Template for a distance sensor driver |
 
 How the files fit together:
 
@@ -139,6 +147,7 @@ flowchart TB
   robot --> enc["encoder.py"]
   robot --> wheel["wheel_publisher.py<br/>/wheel_vel"]
   robot --> lidar["lidar_ld06.py<br/>/scan"]
+  robot --> sens["sensors.py<br/>/range"] --> drv["sensor_NAME.py<br/>the sensor you add"]
 ```
 
 
@@ -168,6 +177,7 @@ Main topics:
 | Out | `/wheel_vel` | Wheel speeds (left/right m/s, dt). Odometry is integrated by the server |
 | Out | `/joint_states` | Joint angles |
 | Out | `/scan` | LD06 LiDAR scans (when `modes.lidar` is on). Sensor input for Nav2 |
+| Out | `/range` | What the distance sensors you added read (one message per sensor) |
 | Out | `/config` | Config snapshot (JSON in a std_msgs/String's data, without Wi-Fi settings). For the server's odometry sync (see below) |
 
 ### Settings REST API
@@ -176,10 +186,13 @@ config / mode live on the ESP32's HTTP server (default `:80`). smabo-web reads a
 `/devices/esp32/…`. CORS allows all origins, so a browser can also call it directly.
 There is no pairing or password: anyone on the same Wi-Fi can change the settings.
 
+![The ESP32 settings in smabo-web's Config tab](docs/images/config_en.webp)
+
 | Method | Path | What it does |
 |--------|------|--------------|
 | `GET`  | `/config` | Returns the whole current config as JSON |
 | `POST` | `/config` | Deep-merges a config patch (restarts when pins/buses/Wi-Fi change) |
+| `GET`  | `/status` | Which parts are connected (servo board, LiDAR, encoders, the sensors you added); `null` when it cannot be told |
 | `POST` | `/mode`   | Enables/disables subsystems (servos / dc_drive / encoder_drive / lidar) |
 
 The server's odometry integration needs the wheel geometry, covariances and frame names,
@@ -234,6 +247,57 @@ the speed commanded by `cmd_vel` (at the same 20 Hz as `/wheel_vel`).
 
 TT gear motors cannot turn continuously at very low speed (wheel 10 rpm or less), so near that speed
 they alternate between turning and stopping, averaging out to the commanded speed.
+
+## Adding a sensor
+
+Ultrasonic, ToF and infrared distance sensors, bumpers, and cliff sensors that tell a missing floor can be added with one file and a setting. Nothing else in smabo, and nothing in the server, changes.
+With one, the LLM's `move` stops before obstacles, and the readings appear in `get_distances` and in smabo-web's Sensors tab.
+
+1. Copy `sensor_example.py` to `sensor_<name>.py` (e.g. `sensor_mytof.py`) and make `read()` return the distance in metres.
+
+   | `read()` gives | Meaning |
+   |---|---|
+   | a number | distance to the nearest thing (m) |
+   | `None` | nothing in reach |
+   | `0` | touched (a bumper), no floor (a cliff sensor) |
+   | raises an exception | the sensor does not answer. Do not return `None` then: it means nothing is there |
+
+   Return within a few ms (motor control waits meanwhile). For a sensor you have to wait for, use `async def read` and `await asyncio.sleep_ms(...)`.
+
+2. In `config.json`, put the sensor's name, driver and place under `sensors`.
+
+```json
+"sensors": {
+    "front": {"driver": "mytof", "x": 0.07, "y": 0.0, "yaw_deg": 0, "max_range": 2.0}
+}
+```
+
+3. Copy the files and restart.
+
+```bash
+mpremote connect /dev/ttyUSB0 cp sensor_mytof.py config.json :
+mpremote connect /dev/ttyUSB0 reset
+```
+
+4. Check that readings arrive: "Distance sensors /range" in smabo-web's Sensors tab, or `sensors` in `GET /status`.
+
+| Setting | Default | Description |
+|---|---|---|
+| `driver` | (required) | the name part of `sensor_<driver>.py` |
+| `x` / `y` | `0` | where it sits (m) from the centre of the wheeled body (`base_link`), front and left positive. The body's front edge is at about `x` = `0.07` |
+| `yaw_deg` | `0` | which way it looks (degrees), counter-clockwise positive: `90` is left, `180` is back |
+| `max_range` | `2.0` | the farthest it measures (m); sent when `read()` gives `None` |
+| `min_range` / `fov_deg` / `radiation_type` | `0` | the nearest it measures (m) / how wide it looks (degrees) / `0` ultrasound, `1` infrared |
+| `rate` | `10` | readings per second (5 or more) |
+| `enabled` | `true` | `false` turns it off |
+
+- Values your driver needs, such as pins or an address, go in the same place (read them as `spec["pin"]`).
+- The `sensors` settings can also be changed with `POST /config`, without a restart.
+- Choose pins that the motors, encoders, I2C and LiDAR do not use.
+- When a sensor raises an exception, nothing is sent for it (the server does not take that as "nothing there"). smabo-web is told and it is tried again every 2 seconds. The other sensors and the robot keep working.
+- A sensor on something other than the ESP32 (such as a Raspberry Pi) works too: see [smabo-protocol's README](https://github.com/smabo-smartphone-robot/smabo-protocol/blob/main/README_en.md#distance-sensors-stopping-before-obstacles).
+- If the LiDAR is not at the centre, set `lidar.x` and `lidar.y`; if you changed the body's size, set `"body": {"front", "back", "left", "right"}` (m from `base_link` to each edge), so that it stops at the right place.
+- The server decides to stop, so the readings and the stop command are late by the time they take over Wi-Fi. A bumper stops the robot after it has touched.
 
 ## Tests
 

@@ -10,6 +10,7 @@ ADVERTISE = (
     ("/esp32/wheel_vel",    "smabo_interfaces/msg/WheelVel"),
     ("/esp32/joint_states", "sensor_msgs/msg/JointState"),
     ("/esp32/scan",         "sensor_msgs/msg/LaserScan"),
+    ("/esp32/range",        "sensor_msgs/msg/Range"),
     ("/esp32/pong",         "std_msgs/msg/String"),
     ("/esp32/config_url",   "std_msgs/msg/String"),
     ("/esp32/hello",        "std_msgs/msg/String"),

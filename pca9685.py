@@ -67,6 +67,14 @@ class PCA9685:
         self.i2c.writeto(self.addr, self._buf1)
         return self.i2c.readfrom(self.addr, 1)[0]
 
+    def alive(self):
+        """Whether the chip answers on the I2C bus now."""
+        try:
+            self._read8(_MODE1)
+            return True
+        except OSError:
+            return False
+
     def reset(self):
         """Reset the MODE1 register to its power-on default.
 

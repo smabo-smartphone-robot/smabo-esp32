@@ -9,6 +9,7 @@ handshake:
                  /wheel_vel     {left, right (m/s), dt (s)}  → server integrates /odom
                  /joint_states  sensor_msgs/JointState
                  /scan          sensor_msgs/LaserScan
+                 /range         sensor_msgs/Range (sensors.py), header.frame_id = its name
                  /pong          std_msgs/String (echo of /ping)
                  /config        std_msgs/String, config JSON minus wifi
                  /config_url    std_msgs/String, our REST base URL ("http://ip:port"),

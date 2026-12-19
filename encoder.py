@@ -44,6 +44,7 @@ class QuadEncoder:
             GPIO number of the encoder B channel.
         """
         self._count = 0
+        self.moved = False      # has counted since it was created (GET /status)
         self._a = _input(pin_a)
         self._b = _input(pin_b)
         self._prev = self._state()
@@ -83,4 +84,6 @@ class QuadEncoder:
         """
         c = self._count
         self._count = 0
+        if c:
+            self.moved = True
         return c
