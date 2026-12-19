@@ -25,20 +25,11 @@ except AttributeError:
     import time
     _ticks_ms = lambda: int(time.time() * 1000)
 
+import drivers
+
 _RETRY_S = 2.0       # after a failure
 _DEFAULT_RATE = 10   # Hz; the server ignores readings older than 0.6 s
 _MIN_RATE = 5
-
-
-def load_driver(name):
-    """The ``Sensor`` class of ``sensor_<name>.py``.
-
-    Only files named like that are loaded: the settings can be written over the
-    network, and must not be able to import anything else.
-    """
-    if not name or not all(c.isalpha() or c.isdigit() or c == "_" for c in name):
-        raise ValueError("bad driver name %r" % (name,))
-    return __import__("sensor_" + name).Sensor
 
 
 def range_msg(name, spec, distance, now_ms):
@@ -81,7 +72,7 @@ class RangeSensor:
             try:
                 period = 1.0 / max(_MIN_RATE, float(self.spec.get("rate", _DEFAULT_RATE)))
                 if self._driver is None:
-                    self._driver = load_driver(self.spec.get("driver"))(self.spec)
+                    self._driver = drivers.load("sensor", self.spec.get("driver"))(self.spec)
                 distance = self._driver.read()
                 if hasattr(distance, "send"):        # ``async def read``
                     distance = await distance

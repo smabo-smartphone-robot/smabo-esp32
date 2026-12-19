@@ -133,13 +133,18 @@ mpremote connect /dev/ttyUSB0 repl
 | `robot.py` | オーケストレータ（サブシステムの起動停止・モード管理・受信指令の処理） |
 | `server_link.py` | サーバーとの通信（advertise / subscribe・publish・受信フレームの解釈） |
 | `protocol_gen.py` | トピック表とプロトコル番号（smabo-protocol の `gen.py` が生成。手で直さない） |
-| `pca9685.py` | PCA9685 PWM ドライバ（サーボ用 I2C） |
-| `servo_controller.py` | JointGroup（全サーボ共通） |
+| `servo_controller.py` | JointGroup（全サーボ共通。軌道・速さの上限・角度の範囲） |
+| `servo_pca9685.py` | サーボのドライバー: 角度 → PCA9685 のパルス |
+| `pca9685.py` | PCA9685 のチップの制御（I2C） |
 | `random_motion.py` | グループ単位のランダム動作 |
-| `dc_motors.py` | TB6612 差動駆動（cmd_vel受信・車輪速度制御・デッドマン停止） |
-| `encoder.py` | GPIO割り込みによるエンコーダカウント |
+| `dc_motors.py` | 差動駆動（cmd_vel受信・車輪速度制御・デッドマン停止） |
+| `motor_tb6612.py` | モーターのドライバー: デューティ → TB6612 のピン |
+| `encoder_irq.py` | エンコーダのドライバー: GPIO割り込みによるカウント |
 | `wheel_publisher.py` | エンコーダ → ホイール速度（/wheel_vel）送信 |
 | `lidar_ld06.py` | LD06 ライダ（UART直結）→ `/scan`（sensor_msgs/LaserScan）送信。Nav2 のセンサ入力 |
+| `drivers.py` | 設定に書いた名前の部品のドライバーを読み込む（[モーター・サーボ・エンコーダー・LiDAR を変える](#モーターサーボエンコーダーlidar-を変える)） |
+| `servo_bank.py` | 使うサーボのドライバーをまとめる（関節ごとに別のドライバーも使える） |
+| `motor_example.py`・`servo_example.py`・`encoder_example.py`・`lidar_example.py` | モーター・サーボ・エンコーダー・LiDAR のドライバーのひな形 |
 | `sensors.py` | 自分で足した距離センサー → `/range`（sensor_msgs/Range）送信（[センサーを足す](#センサーを足す)） |
 | `sensor_example.py` | 距離センサーのドライバーのひな形 |
 
@@ -154,10 +159,10 @@ flowchart TB
   main --> robot["robot.py"]
   http --> cfg["config.py<br/>config.json"]
   robot --> link["server_link.py"] --> ws["ws_client.py"] <-->|WebSocket| srv["サーバー（smabo-app）"]
-  robot --> servo["servo_controller.py"] --> pca["pca9685.py<br/>サーボ"]
+  robot --> servo["servo_controller.py"] --> bank["servo_bank.py"] --> sdrv["servo_pca9685.py"] --> pca["pca9685.py<br/>サーボ"]
   robot --> rnd["random_motion.py"]
-  robot --> dc["dc_motors.py<br/>DCモータ"]
-  robot --> enc["encoder.py"]
+  robot --> dc["dc_motors.py"] --> mdrv["motor_tb6612.py<br/>DCモータ"]
+  robot --> enc["encoder_irq.py"]
   robot --> wheel["wheel_publisher.py<br/>/wheel_vel"]
   robot --> lidar["lidar_ld06.py<br/>/scan"]
   robot --> sens["sensors.py<br/>/range"] --> drv["sensor_〇〇.py<br/>自分で足すセンサー"]
@@ -262,6 +267,40 @@ SLAM（Cartographer）は回転中のスキャンの歪みをこれで補正し�
 
 TT ギアモータは極低速（車輪 10 rpm 以下）で連続回転できないため、その付近では
 回る・止まるを繰り返しながら平均で指令速度になります。
+
+## モーター・サーボ・エンコーダー・LiDAR を変える
+
+smabo の標準と違う部品も、ファイル 1 つと設定だけで使えます。smabo のほかのファイルやサーバーは変えません。
+速度制御、指令がとぎれたときの停止、軌道、角度の範囲、速さの上限は、どの部品でも同じように働きます。
+
+| 部品 | 標準 | 設定 | ひな形 → 自分のファイル |
+|---|---|---|---|
+| モーター | `tb6612`（TB6612FNG） | `dc.driver` | `motor_example.py` → `motor_<名前>.py` |
+| サーボ | `pca9685`（PCA9685） | `servos.driver`、関節ごとなら `servos.joints.<関節>.driver` | `servo_example.py` → `servo_<名前>.py` |
+| エンコーダー | `irq`（A/B 相を GPIO で読む） | `encoder.driver` | `encoder_example.py` → `encoder_<名前>.py` |
+| LiDAR | `ld06`（LD06 / LD19 / YDLIDAR 系） | `lidar.driver` | `lidar_example.py` → `lidar_<名前>.py` |
+
+1. ひな形をコピーし、`---` の印がある 2 か所を自分の部品に合わせて書きます。
+2. `config.json` に名前を書きます。ピンやアドレスなど、ドライバーが使う値も同じ所に書けます。
+
+```json
+"dc": {"driver": "mine", "left_pins": [32, 33], "right_pins": [25, 26]}
+```
+
+3. ファイルを送って再起動します。
+
+```bash
+mpremote connect /dev/ttyUSB0 cp motor_mine.py config.json :
+mpremote connect /dev/ttyUSB0 reset
+```
+
+- `driver` を書かなければ標準の部品を使うので、今までの `config.json` はそのまま使えます。
+- ドライバーが動かないときは、その部品だけを止めて smabo-web に知らせます。モーターは、片方でも動かなければ両方を止めます。速度制御で走っているときにエンコーダーが読めなくなったら、走るのを止めます。
+- `lidar.driver` は再起動なしで変えられます（新しいファイルを送ったときは再起動が要ります）。ほかの `driver` を `POST /config` で変えると、自動で再起動します。
+
+**角度を読めるサーボ**（シリアルバスサーボなど）は、ドライバーに `read()` を書くと、実際の角度が `/joint_states` に出て、サーバーもその角度を使います（`/joints` の `reads_position` が `true` になります）。
+起動したときは、最後の指令の角度へ動かず、今の角度で止まります。角度が読めないときは、その関節を `/joint_states` に出しません。
+PCA9685 のサーボは角度を返さないので、今までどおり、指令した角度が出ます。
 
 ## センサーを足す
 

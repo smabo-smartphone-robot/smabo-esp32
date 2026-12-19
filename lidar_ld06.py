@@ -454,6 +454,9 @@ class Ld06:
             r[j] = 0
 
 
+Lidar = Ld06      # the name drivers.py looks for
+
+
 def _put_m(out, p, mm):
     """Write ``mm`` as metres ("1.234", "0.0") into ``out`` at ``p``; the new position."""
     if mm == 0:

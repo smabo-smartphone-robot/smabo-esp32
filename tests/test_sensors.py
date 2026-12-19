@@ -7,6 +7,7 @@ import types
 
 import pytest
 
+import drivers
 import sensors
 from config import Config
 from robot import Robot
@@ -49,7 +50,7 @@ def driver(monkeypatch):
 
 def _robot(tmp_path, entries):
     ws = _Ws()
-    robot = Robot(Config(str(tmp_path / "config.json")), pca=None, ws=ws)
+    robot = Robot(Config(str(tmp_path / "config.json")), servos=None, ws=ws)
     robot.cfg.update({"sensors": entries, "modes": {"servos": False}})
     return robot, ws
 
@@ -121,11 +122,11 @@ def test_a_failing_sensor_is_silent_told_once_and_tried_again(tmp_path, driver, 
 @pytest.mark.parametrize("name", [None, "", "../x", "a.b"])
 def test_only_sensor_files_can_be_loaded(name):
     with pytest.raises(ValueError):
-        sensors.load_driver(name)
+        drivers.load("sensor", name)
 
 
 def test_the_template_works_as_a_bumper():
-    s = sensors.load_driver("example")({"pin": 13})
+    s = drivers.load("sensor", "example")({"pin": 13})
     assert s.read() == 0           # the fake pin reads 0: pressed
     s._pin.value(1)
     assert s.read() is None

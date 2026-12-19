@@ -1,11 +1,9 @@
-"""Differential-drive DC motor control via a TB6612FNG (or compatible).
+"""Differential drive: from cmd_vel to the duty of each wheel.
 
-Uses the ESP32 native LEDC PWM (machine.PWM) at ~1 kHz, kept separate from
-the PCA9685 servo PWM on purpose.  Consumes geometry_msgs/Twist (cmd_vel)
-and applies a dead-man timeout so the robot stops if commands stop arriving.
+Consumes geometry_msgs/Twist (cmd_vel) and applies a dead-man timeout so the
+robot stops if commands stop arriving. The motors themselves are driven by the
+motor driver (motor_tb6612.py, or the one named in ``dc.driver``).
 """
-
-from machine import Pin, PWM
 
 try:
     import uasyncio as asyncio
@@ -21,7 +19,8 @@ except AttributeError:
     _ticks_ms = lambda: int(time.time() * 1000)
     _ticks_diff = lambda a, b: a - b
 
-_DUTY_MAX = 1023  # 10-bit duty on ESP32 LEDC
+import drivers
+
 _COAST = 0.001    # |duty| at or below this coasts the motor (see _Motor.drive)
 _HOLD_DUTY = 0.01  # smallest speed-control output: keeps the direction (no brake, no re-kick)
 _STOP_SPEED = 1e-4  # m/s; a wheel speed target below this means "stop"
@@ -73,29 +72,22 @@ def _with_min_duty(duty, min_duty):
 
 
 class _Motor:
-    """One H-bridge channel: two direction pins plus a PWM speed pin."""
+    """One wheel: direction, kick-start and stop, on top of the motor driver."""
 
-    def __init__(self, in1, in2, pwm_pin, freq, invert=False):
-        """Configure the direction pins and start the PWM at 0 % duty.
+    def __init__(self, hw, invert=False):
+        """Wrap one motor of the driver.
 
         Parameters
         ----------
-        in1 : int
-            GPIO number of the first H-bridge direction pin.
-        in2 : int
-            GPIO number of the second H-bridge direction pin.
-        pwm_pin : int
-            GPIO number driving the PWM speed input.
-        freq : int
-            PWM frequency in Hz.
+        hw : object
+            ``left`` or ``right`` of the driver's ``Motors`` (see
+            motor_tb6612.py): ``drive(duty)`` and ``stop(brake)``.
         invert : bool, optional
             If True, flip the sign of every drive command (default False).
         """
-        self.in1 = Pin(in1, Pin.OUT)
-        self.in2 = Pin(in2, Pin.OUT)
-        self.pwm = PWM(Pin(pwm_pin), freq=freq)
-        self.pwm.duty(0)
+        self.hw = hw
         self.invert = invert
+        self.error = None                # what the driver raised last (see DiffDrive._check)
         self._dir = 0                    # sign of the last drive, 0 = stopped
         self._kick_from = 0
 
@@ -133,55 +125,36 @@ class _Motor:
         mag = abs(value)
         if start_duty > mag and _ticks_diff(now, self._kick_from) < kick_ms:
             mag = start_duty
-        duty = _clamp(int(mag * _DUTY_MAX), 0, _DUTY_MAX)
-        if sign > 0:
-            self.in1.value(1)
-            self.in2.value(0)
-        else:
-            self.in1.value(0)
-            self.in2.value(1)
-        self.pwm.duty(duty)
+        try:
+            self.hw.drive(sign * min(mag, 1.0))
+        except Exception as e:
+            self.error = e
 
     def stop(self, brake=False):
-        """Stop the motor: short-brake (both inputs high), or coast (both low).
-
-        Returns
-        -------
-        None
-        """
+        """Stop the motor: short-brake, or coast."""
         self._dir = 0
-        if brake:
-            # TB6612FNG: IN1 = IN2 = H shorts the motor whatever PWM is
-            self.in1.value(1)
-            self.in2.value(1)
-            self.pwm.duty(_DUTY_MAX)
-        else:
-            self.in1.value(0)
-            self.in2.value(0)
-            self.pwm.duty(0)
+        try:
+            self.hw.stop(brake)
+        except Exception as e:
+            self.error = e
 
 
 class DiffDrive:
     """Two-wheel differential drive controlled by geometry_msgs/Twist."""
 
     def __init__(self, cfg):
-        """Build both motors from the ``dc`` config section and enable STBY.
+        """Build both wheels from the ``dc`` config section.
 
         Parameters
         ----------
         cfg : config.Config
             The shared configuration instance; the ``dc`` section supplies
-            pins, PWM frequency and inversion flags.
+            the motor driver's settings (pins, PWM frequency) and the inversion flags.
         """
         self.cfg = cfg
-        p = cfg.get("dc.pins")
-        freq = cfg.get("dc.pwm_freq")
-        self.stby = Pin(p["stby"], Pin.OUT)
-        self.stby.value(1)
-        self.left = _Motor(p["ain1"], p["ain2"], p["pwma"], freq,
-                           cfg.get("dc.invert_left"))
-        self.right = _Motor(p["bin1"], p["bin2"], p["pwmb"], freq,
-                            cfg.get("dc.invert_right"))
+        motors = drivers.load("motor", cfg.get("dc.driver") or "tb6612")(cfg.get("dc"))
+        self.left = _Motor(motors.left, cfg.get("dc.invert_left"))
+        self.right = _Motor(motors.right, cfg.get("dc.invert_right"))
         self._last_cmd_ms = _ticks_ms()
         # Wheel speed control (encoder_drive): target wheel speeds in m/s and
         # the PI integrators, in duty units. See update_speed().
@@ -191,6 +164,33 @@ class DiffDrive:
         # |integrator| each wheel needed when it last ran: friction learned on
         # the robot, used to start the next run near the right duty
         self._learned = [0.0, 0.0]
+        self.on_problem = None      # called with the exception when the motor driver fails, None when it works again
+        self._told = False
+        self._blind = False         # the encoders failed: see set_feedback()
+
+    def _check(self):
+        """A motor that did not take its command stops both, so the robot does
+        not go round on the other wheel. The next command tries again."""
+        e = self.left.error or self.right.error
+        if e is None:
+            if self._told:
+                self._told = False
+                if self.on_problem:
+                    self.on_problem(None)
+            return
+        self.stop()
+        self.left.error = self.right.error = None
+        if not self._told:
+            self._told = True
+            if self.on_problem:
+                self.on_problem(e)
+
+    def set_feedback(self, ok):
+        """Whether the encoders can be read. Under speed control the robot does
+        not move without them."""
+        if not ok and not self._blind and self._speed_control():
+            self.stop()
+        self._blind = not ok
 
     def set_closed_loop(self, on):
         """Switch between open-loop duty mixing and encoder speed control.
@@ -252,7 +252,10 @@ class DiffDrive:
         v_l = linear_x - angular_z * sep / 2.0
         v_r = linear_x + angular_z * sep / 2.0
         if self._speed_control():
+            if self._blind:
+                return
             self._set_target(v_l, v_r)   # dc.trim is applied to the measured speeds
+            self._check()
             return
         trim = self.cfg.get("dc.trim")
         v_l, v_r = v_l * (1.0 - trim), v_r * (1.0 + trim)
@@ -262,6 +265,7 @@ class DiffDrive:
         brake = self.cfg.get("dc.brake")
         self.left.drive(_with_min_duty(_clamp(v_l / norm, -1.0, 1.0), min_duty), start, kick, brake)
         self.right.drive(_with_min_duty(_clamp(v_r / norm, -1.0, 1.0), min_duty), start, kick, brake)
+        self._check()
 
     def _set_target(self, v_l, v_r):
         """Set the wheel speed targets (m/s); start or stop the wheels at once.
@@ -337,6 +341,7 @@ class DiffDrive:
             if duty * sign < _HOLD_DUTY:
                 duty = _HOLD_DUTY * sign
             self._drive(motor, duty)
+        self._check()
 
     def stop(self):
         """Stop both wheels: short-brake by default (``dc.brake``), else coast.

@@ -1,4 +1,10 @@
-"""Quadrature encoder counting using GPIO interrupts.
+"""Wheel encoder driver: quadrature (A/B) counting using GPIO interrupts.
+
+wheel_publisher.py turns the counts into wheel speeds. It and robot.py use:
+
+  Encoder(spec)         ``spec`` is encoder.left or encoder.right of the settings
+  .read_and_reset()     signed counts since the last call; + is forward
+  .moved                has counted since it was created (GET /status)
 
 NOTE: This is a software (IRQ) decoder and *will* lose counts at high speed
 or high resolution.  For reliable counting use a MicroPython build that
@@ -30,23 +36,21 @@ _STEP = (0, -1, 1, 0,
          0, 1, -1, 0)
 
 
-class QuadEncoder:
+class Encoder:
     """Software x4 quadrature decoder driven by GPIO edge interrupts (state table)."""
 
-    def __init__(self, pin_a, pin_b):
+    def __init__(self, spec):
         """Attach edge interrupt handlers to the A and B channel pins.
 
         Parameters
         ----------
-        pin_a : int
-            GPIO number of the encoder A channel.
-        pin_b : int
-            GPIO number of the encoder B channel.
+        spec : dict
+            GPIO numbers of the two channels: ``{"a": ..., "b": ...}``.
         """
         self._count = 0
         self.moved = False      # has counted since it was created (GET /status)
-        self._a = _input(pin_a)
-        self._b = _input(pin_b)
+        self._a = _input(spec["a"])
+        self._b = _input(spec["b"])
         self._prev = self._state()
         self._a.irq(trigger=Pin.IRQ_RISING | Pin.IRQ_FALLING, handler=self._on_edge)
         self._b.irq(trigger=Pin.IRQ_RISING | Pin.IRQ_FALLING, handler=self._on_edge)

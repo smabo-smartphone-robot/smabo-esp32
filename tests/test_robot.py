@@ -39,7 +39,7 @@ class _FakeWs:
 
 
 def _robot(tmp_path):
-    return Robot(Config(str(tmp_path / "config.json")), pca=None, ws=_FakeWs())
+    return Robot(Config(str(tmp_path / "config.json")), servos=None, ws=_FakeWs())
 
 
 def test_toggling_the_lidar_keeps_the_drive_running(tmp_path):
@@ -49,7 +49,7 @@ def test_toggling_the_lidar_keeps_the_drive_running(tmp_path):
         drive, wd, odom = r.drive, r._tasks["drive_wd"], r._tasks["odom"]
         r.drive.set_cmd_vel(0.1, 0.0)
         target = r.drive._target
-        r.apply_modes({"encoder_drive": True, "servos": True})    # pca=None: servos skip
+        r.apply_modes({"encoder_drive": True, "servos": True})    # servos=None: servos skip
         assert r.drive is drive and r._tasks["drive_wd"] is wd and r._tasks["odom"] is odom
         assert r.drive._target == target                           # not stopped
         r.apply_modes({})
@@ -74,7 +74,7 @@ def test_switching_drive_mode_restarts_the_drive(tmp_path):
 # ---------------------------------------------------------------------------
 # GET /status: which parts answer
 # ---------------------------------------------------------------------------
-class _FakePca:
+class _FakeServos:
     def __init__(self, answers):
         self.answers = answers
 
@@ -96,9 +96,9 @@ def test_status_tells_missing_parts_from_unknown_ones(tmp_path):
         assert s["lidar"] is False                                # on, but no packets
         assert s["encoders"] == {"left": True, "right": None}     # the right has not turned
         assert s["modes"]["encoder_drive"] is True
-        r.pca = _FakePca(True)
+        r.servos = _FakeServos(True)
         assert r.status_json()["servo_driver"] is True
-        r.pca = _FakePca(False)                                   # unplugged while running
+        r.servos = _FakeServos(False)                                   # unplugged while running
         assert r.status_json()["servo_driver"] is False
         r.apply_modes({})
     asyncio.run(run())

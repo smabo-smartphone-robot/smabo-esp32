@@ -1,6 +1,7 @@
-"""Generic servo-joint controller backed by a PCA9685.
+"""Generic servo-joint controller.
 
-All PCA9685-driven joints (head, hands, arm, …) share this one class.
+All joints (head, hands, arm, …) share this one class; the servos themselves
+are moved by the servo drivers (servo_bank.py).
 Single-point and multi-point JointTrajectory messages are handled uniformly
 via load_trajectory() so that MoveIt2 can drive the arm through smooth,
 time-respecting motions.
@@ -56,19 +57,20 @@ def _clamp(v, lo, hi):
 
 
 class JointGroup:
-    """Drives a named set of servo joints on a single PCA9685."""
+    """Drives a named set of servo joints through a servo driver."""
 
-    def __init__(self, pca, joints):
+    def __init__(self, servos, joints):
         """Snap every joint to its init_angle and prepare the trajectory queue.
 
         Parameters
         ----------
-        pca : pca9685.PCA9685
-            The PWM controller the joints are wired to.
+        servos : servo_bank.ServoBank
+            The servo drivers: ``write(spec, angle)``, ``off(spec)`` and, for
+            servos that tell their angle, ``reads(spec)`` and ``read(spec)``.
         joints : dict
             Mapping of joint name to servo spec dict (see ``config._servo``).
         """
-        self.pca = pca
+        self.servos = servos
         self.joints = joints        # {name: servo_spec_dict}
         self._target  = {}          # deg — where each joint is heading
         self._current = {}          # deg — last commanded position
@@ -84,14 +86,31 @@ class JointGroup:
             self._current[name] = init
             if spec.get("enabled", True):
                 restore = float(spec.get("last_angle", init))
+                # a servo that tells its angle stays where it is: it may have
+                # been moved by hand, and would jump
+                if self._reads(spec):
+                    here = self._read(name)
+                    if here is not None:
+                        restore = here
                 self._target[name] = restore
                 self._apply(name, restore)
             else:
-                self.pca.off(spec["channel"])
+                self.servos.off(spec)
 
     # -- low level ---------------------------------------------------------
+    def _reads(self, spec):
+        return hasattr(self.servos, "reads") and self.servos.reads(spec)
+
+    def _read(self, name):
+        """Where the joint really is (deg); None when the servo did not answer."""
+        spec = self.joints[name]
+        angle = self.servos.read(spec)
+        if angle is not None and spec.get("invert", False):
+            angle = spec["min_angle"] + spec["max_angle"] - angle
+        return angle
+
     def _apply(self, name, angle_deg):
-        """Convert a clamped angle to a pulse width and push it to the PCA9685.
+        """Clamp an angle and send it to the servo.
 
         Updates the cached current position for the joint.
 
@@ -110,10 +129,7 @@ class JointGroup:
         angle = _clamp(angle_deg, spec["min_angle"], spec["max_angle"])
         # invert: mirror around the midpoint so left/right hand behave symmetrically
         hw    = spec["min_angle"] + spec["max_angle"] - angle if spec.get("invert", False) else angle
-        span  = spec["max_angle"] - spec["min_angle"]
-        ratio = (hw - spec["min_angle"]) / span if span else 0.0
-        us    = spec["min_us"] + ratio * (spec["max_us"] - spec["min_us"])
-        self.pca.set_us(spec["channel"], us)
+        self.servos.write(spec, hw)
         self._current[name] = angle  # store logical angle (pre-inversion)
 
     # -- single-point API (manual control / random motion) ----------------
@@ -122,7 +138,7 @@ class JointGroup:
 
         Unknown joint names are ignored. Disabled joints (``enabled=False``) are
         also ignored so that random motion and vision policies cannot override the
-        free state set by ``pca.off()`` in ``__init__``. The follower ramps toward
+        free state set by ``servos.off()`` in ``__init__``. The follower ramps toward
         the target at ``speed`` (deg/s) when given — a transient override used by
         random motion — otherwise at the joint's configured ``max_speed``. A move
         with an effective speed of 0 is applied immediately. Passing ``speed=None``
@@ -252,14 +268,24 @@ class JointGroup:
 
     # -- state query -------------------------------------------------------
     def get_state(self):
-        """Return the current commanded angle of every joint, in radians.
+        """Return the angle of every joint, in radians.
+
+        Where the joint is when its servo can tell (left out while it does not
+        answer), else where it was last told to be.
 
         Returns
         -------
         dict
             Mapping of joint name to current angle in radians.
         """
-        return {n: a * math.pi / 180.0 for n, a in self._current.items()}
+        out = {}
+        for n, a in self._current.items():
+            if self._reads(self.joints[n]):
+                a = self._read(n)
+                if a is None:
+                    continue
+            out[n] = a * math.pi / 180.0
+        return out
 
     # -- async run loop ----------------------------------------------------
     async def run(self, dt=0.02):

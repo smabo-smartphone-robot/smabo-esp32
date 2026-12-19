@@ -45,10 +45,36 @@ class FakePWM:
             return self._duty
         self._duty = d
 
+    duty_u16 = duty
+
+
+class FakeI2C:
+    """One device with byte registers; ``writes`` keeps what was sent to it."""
+
+    def __init__(self, *args, **kwargs):
+        self.writes = []
+        self.missing = False
+        self._reg = 0
+        self._regs = {}
+
+    def writeto(self, addr, data):
+        if self.missing:
+            raise OSError(19)
+        self.writes.append((addr, bytes(data)))
+        self._reg = data[0]
+        for i, b in enumerate(data[1:]):
+            self._regs[self._reg + i] = b
+
+    def readfrom(self, addr, n):
+        if self.missing:
+            raise OSError(19)
+        return bytes(self._regs.get(self._reg + i, 0) for i in range(n))
+
 
 machine = types.ModuleType("machine")
 machine.Pin = FakePin
 machine.PWM = FakePWM
+machine.I2C = FakeI2C
 machine.reset = lambda: None
 sys.modules.setdefault("machine", machine)
 
