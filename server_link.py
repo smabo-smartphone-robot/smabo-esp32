@@ -6,7 +6,7 @@ handshake:
   on connect   advertise the topics below that we publish, subscribe the ones
                we read, then send the config snapshot.
   outbound     {"op":"publish","topic":"/esp32<topic>","msg":{...}}
-                 /wheel_vel     {left, right (m/s), dt (s)}  → server integrates /odom
+                 /wheel_vels    {left, right (m/s), dt (s)}  → server integrates /odom
                  /joint_states  sensor_msgs/JointState
                  /scan          sensor_msgs/LaserScan
                  /range         sensor_msgs/Range (sensors.py), header.frame_id = its name
@@ -15,11 +15,11 @@ handshake:
                  /config_url    std_msgs/String, our REST base URL ("http://ip:port"),
                                 on connect and every 5 s, so smabo-web finds the
                                 config API without being told the ESP32's address
-                 /hello         std_msgs/String, {"protocol", "client", "version"}
+                 /hello         {protocol, client, version}
                                 once per connect (protocol check)
                {"op":"notice","message":"..."}
-  inbound      {"op":"publish","topic":"/cmd_vel" | "/servo/command" | "/ping", ...}
-               /server/info  {"data": "{\"protocol\": N, ...}"}: warn if N differs
+  inbound      {"op":"publish","topic":"/cmd_vel" | "/joint_trajectory" | "/ping", ...}
+               /server/info  {protocol, server, version, ...}: warn if N differs
 
 The ``/esp32`` source prefix lets the server tell who sent a message; it strips
 it and delivers the canonical name. The tables come from smabo-protocol
@@ -97,16 +97,13 @@ class ServerLink:
 
     def send_hello(self):
         """Tell the server which protocol and firmware version we speak."""
-        self.publish("/hello", {"data": json.dumps({
-            "protocol": PROTOCOL_VERSION, "client": CLIENT_NAME, "version": FIRMWARE_VERSION})})
+        self.publish("/hello", {
+            "protocol": PROTOCOL_VERSION, "client": CLIENT_NAME, "version": FIRMWARE_VERSION})
 
     def check_server_info(self, msg):
         """``/server/info`` → warning text when the server's protocol differs, else ``None``."""
-        try:
-            info = json.loads((msg or {}).get("data") or "{}")
-        except ValueError:
-            return None
-        protocol = info.get("protocol") if isinstance(info, dict) else None
+        info = msg or {}
+        protocol = info.get("protocol")
         if protocol is None or protocol == PROTOCOL_VERSION:
             return None
         return ("protocol mismatch: server %s %s speaks %s, smabo-esp32 %s speaks %s"

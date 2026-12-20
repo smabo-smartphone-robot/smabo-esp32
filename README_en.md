@@ -133,7 +133,7 @@ If it cannot join Wi-Fi at startup, the ESP32 advertises over Bluetooth as `smab
 | `dc_motors.py` | Differential drive (cmd_vel, wheel speed control, dead-man stop) |
 | `motor_tb6612.py` | Motor driver: duty → TB6612 pins |
 | `encoder_irq.py` | Encoder driver: counting with GPIO interrupts |
-| `wheel_publisher.py` | Encoders → wheel speeds (/wheel_vel) |
+| `wheel_publisher.py` | Encoders → wheel speeds (/wheel_vels) |
 | `lidar_ld06.py` | LD06 LiDAR (UART direct) → `/scan` (sensor_msgs/LaserScan). Sensor input for Nav2 |
 | `drivers.py` | Loads the driver of a part by the name in the settings ([Using other motors, servos, encoders or lidars](#using-other-motors-servos-encoders-or-lidars)) |
 | `servo_bank.py` | Brings the servo drivers in use together (each joint can have its own) |
@@ -155,7 +155,7 @@ flowchart TB
   robot --> rnd["random_motion.py"]
   robot --> dc["dc_motors.py"] --> mdrv["motor_tb6612.py<br/>DC motors"]
   robot --> enc["encoder_irq.py"]
-  robot --> wheel["wheel_publisher.py<br/>/wheel_vel"]
+  robot --> wheel["wheel_publisher.py<br/>/wheel_vels"]
   robot --> lidar["lidar_ld06.py<br/>/scan"]
   robot --> sens["sensors.py<br/>/range"] --> drv["sensor_NAME.py<br/>the sensor you add"]
 ```
@@ -181,10 +181,10 @@ Main topics:
 | Direction | Topic | Contents |
 |-----------|-------|----------|
 | In | `/cmd_vel` | Velocity command |
-| In | `/servo/command` | Servo trajectory command |
+| In | `/joint_trajectory` | Servo trajectory command |
 | In | `/ping` | Connectivity check (the received `data` is returned as is on `/pong`) |
 | Out | `/pong` | Answer to `/ping` (for smabo-web's WebSocket check) |
-| Out | `/wheel_vel` | Wheel speeds (left/right m/s, dt). Odometry is integrated by the server |
+| Out | `/wheel_vels` | Wheel speeds (left/right m/s, dt). Odometry is integrated by the server |
 | Out | `/joint_states` | Joint angles |
 | Out | `/scan` | LD06 LiDAR scans (when `modes.lidar` is on). Sensor input for Nav2 |
 | Out | `/range` | What the distance sensors you added read (one message per sensor) |
@@ -212,7 +212,7 @@ so the ESP32 sends its config on `/esp32/config` to the server when it connects 
 ## ROS 2
 
 The ESP32 does not connect to the ROS 2 side (such as [smabo-ros](https://github.com/smabo-smartphone-robot/smabo-ros): Nav2 + MoveIt 2) directly.
-The ROS 2 side connects to the server (smabo-app) as a program outside the phone and receives the ESP32's `/scan`, `/wheel_vel`, `/joint_states` and so on.
+The ROS 2 side connects to the server (smabo-app) as a program outside the phone and receives the ESP32's `/scan`, `/wheel_vels`, `/joint_states` and so on.
 Nothing on the ESP32 needs changing.
 
 ### LD06 LiDAR (`modes.lidar`)
@@ -240,8 +240,8 @@ SLAM (Cartographer) uses this to correct the skew of scans taken while moving. F
 ### Wheel speed control (`modes.encoder_drive`)
 
 In `encoder_drive`, a PI controller per wheel corrects the duty so the wheel speed measured by the encoders matches
-the speed commanded by `cmd_vel` (at the same 20 Hz as `/wheel_vel`).
-`dc_drive` (no encoders) is still open loop: it only converts the command to a duty.
+the speed commanded by `cmd_vel` (at the same 20 Hz as `/wheel_vels`).
+`dc_drive` (no encoders) is open loop: it only converts the command to a duty.
 
 - The feedforward is the same conversion as open loop (`max_linear` / `max_angular`). The integral term makes up for friction and battery voltage.
 - The open-loop `min_duty` (duty floor) and `start_duty` / `kick_ms` (start kick) are not used.
@@ -284,13 +284,13 @@ mpremote connect /dev/ttyUSB0 cp motor_mine.py config.json :
 mpremote connect /dev/ttyUSB0 reset
 ```
 
-- Without `driver` the standard part is used, so an existing `config.json` works as it is.
+- Without `driver` the standard part is used.
 - When a driver does not work, only that part is left out and smabo-web gets a notice. If one motor fails, both stop. If the encoders cannot be read under speed control, the robot stops driving.
 - `lidar.driver` can be changed without a restart (a newly sent file needs one). Changing any other `driver` with `POST /config` restarts the ESP32 by itself.
 
-**Servos that tell their angle** (serial bus servos, for example): write `read()` in the driver, and the real angle is sent on `/joint_states` and used by the server (`reads_position` in `/joints` becomes `true`).
+**Servos that tell their angle** (serial bus servos, for example): write `read()` in the driver, and the real angle is sent on `/joint_states` and used by the server (`reads_position` in `/joint_info` becomes `true`).
 At start-up such a joint stays where it is instead of going to the last commanded angle. While the angle cannot be read, the joint is left out of `/joint_states`.
-Servos on the PCA9685 send no angle back, so the commanded angle is reported, as before.
+Servos on the PCA9685 send no angle back, so the commanded angle is reported.
 
 ## Adding a sensor
 
@@ -354,5 +354,5 @@ python -m pytest tests
 
 ## Versions and compatibility
 
-Combine smabo repositories with the same minor number (`0.2.x`, etc.). The protocol numbers are listed in
+Combine smabo repositories with the same minor number (`0.2.x`, etc.). The rule for the protocol number is in
 [smabo-protocol's README](https://github.com/smabo-smartphone-robot/smabo-protocol/blob/main/README_en.md#versions-and-compatibility).
