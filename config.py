@@ -115,7 +115,7 @@ DEFAULTS = {
     # random_groups defines which joints fire together.  Joints in the same
     # group move at the same instant (each to its own random angle); groups
     # run on independent timers.  A joint not listed in any group is only
-    # reachable via manual /servo/command messages.
+    # reachable via manual /joint_trajectory messages.
     # -----------------------------------------------------------------------
     "servos": {
         "behavior": "manual",   # "manual" | "random"
@@ -164,7 +164,7 @@ DEFAULTS = {
         # (< 0 when it drifts left); 0.01 = 1 %. Slows the left wheel and speeds up
         # the right one by this fraction. With encoders it scales the measured
         # wheel speeds (a tyre or encoder slightly off), so speed control drives
-        # the wheels evenly and /wheel_vel (odometry) follows the real motion;
+        # the wheels evenly and /wheel_vels (odometry) follows the real motion;
         # without speed control it scales the drive.
         "trim": 0.0,
         "start_duty": 0.0,         # kick-start duty from rest / on reversing: breaks static friction (0 = off)

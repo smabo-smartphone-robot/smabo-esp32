@@ -8,7 +8,7 @@ directly (CORS is open, as browsers call it from another origin):
     POST /mode    {modes}  → enable/disable subsystems
     GET  /status           → which parts answer now (Robot.status_json)
 
-Real-time control (``/cmd_vel``, ``/servo/command``) and telemetry still
+Real-time control (``/cmd_vel``, ``/joint_trajectory``) and telemetry still
 flow over the WebSocket via the server (smabo-app).
 
 The I/O style mirrors ws_client.py (manual reads, ``writer.aclose()``) for

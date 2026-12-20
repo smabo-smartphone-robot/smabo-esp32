@@ -140,7 +140,7 @@ mpremote connect /dev/ttyUSB0 repl
 | `dc_motors.py` | 差動駆動（cmd_vel受信・車輪速度制御・デッドマン停止） |
 | `motor_tb6612.py` | モーターのドライバー: デューティ → TB6612 のピン |
 | `encoder_irq.py` | エンコーダのドライバー: GPIO割り込みによるカウント |
-| `wheel_publisher.py` | エンコーダ → ホイール速度（/wheel_vel）送信 |
+| `wheel_publisher.py` | エンコーダ → ホイール速度（/wheel_vels）送信 |
 | `lidar_ld06.py` | LD06 ライダ（UART直結）→ `/scan`（sensor_msgs/LaserScan）送信。Nav2 のセンサ入力 |
 | `drivers.py` | 設定に書いた名前の部品のドライバーを読み込む（[モーター・サーボ・エンコーダー・LiDAR を変える](#モーターサーボエンコーダーlidar-を変える)） |
 | `servo_bank.py` | 使うサーボのドライバーをまとめる（関節ごとに別のドライバーも使える） |
@@ -163,7 +163,7 @@ flowchart TB
   robot --> rnd["random_motion.py"]
   robot --> dc["dc_motors.py"] --> mdrv["motor_tb6612.py<br/>DCモータ"]
   robot --> enc["encoder_irq.py"]
-  robot --> wheel["wheel_publisher.py<br/>/wheel_vel"]
+  robot --> wheel["wheel_publisher.py<br/>/wheel_vels"]
   robot --> lidar["lidar_ld06.py<br/>/scan"]
   robot --> sens["sensors.py<br/>/range"] --> drv["sensor_〇〇.py<br/>自分で足すセンサー"]
 ```
@@ -190,10 +190,10 @@ flowchart TB
 | 方向 | トピック | 内容 |
 |------|---------|------|
 | 受信 | `/cmd_vel` | 走行速度指令 |
-| 受信 | `/servo/command` | サーボ軌道指令 |
+| 受信 | `/joint_trajectory` | サーボ軌道指令 |
 | 受信 | `/ping` | 疎通確認（受信した `data` をそのまま `/pong` で返す） |
 | 送信 | `/pong` | `/ping` への応答（smabo-web の WebSocket 疎通確認用） |
-| 送信 | `/wheel_vel` | ホイール速度（left/right m/s, dt）。オドメトリ積分はサーバー側 |
+| 送信 | `/wheel_vels` | ホイール速度（left/right m/s, dt）。オドメトリ積分はサーバー側 |
 | 送信 | `/joint_states` | 関節角度 |
 | 送信 | `/scan` | LD06 ライダのスキャン（`modes.lidar` 有効時）。smabo-web の表示と、外部の ROS 2 のプログラム（Nav2 など）のセンサ入力 |
 | 送信 | `/range` | 自分で足した距離センサーの値（センサーごと） |
@@ -222,7 +222,7 @@ ESP32 はサーバーへの接続時および config/mode 変更時に、config 
 ## ROS 2 との連携
 
 ESP32 は、ROS 2 の側（例: [smabo-ros](https://github.com/smabo-smartphone-robot/smabo-ros)。Nav2 + MoveIt 2）にも直接はつなぎません。
-ROS 2 の側が外部のプログラムとしてサーバー（smabo-app）につなぎ、ESP32 の `/scan`・`/wheel_vel`・`/joint_states` などを受け取ります。
+ROS 2 の側が外部のプログラムとしてサーバー（smabo-app）につなぎ、ESP32 の `/scan`・`/wheel_vels`・`/joint_states` などを受け取ります。
 ESP32 の設定を変える必要はありません。
 
 ### LD06 ライダ（`modes.lidar`）
@@ -250,8 +250,8 @@ SLAM（Cartographer）は回転中のスキャンの歪みをこれで補正し�
 ### 車輪速度制御（`modes.encoder_drive`）
 
 `encoder_drive` では、エンコーダで測った車輪速度が `cmd_vel` の指令速度に合うよう、
-車輪ごとに PI 制御で duty を補正します（`/wheel_vel` と同じ 20 Hz 周期）。
-`dc_drive`（エンコーダなし）は従来どおり指令を duty に換算するだけの開ループです。
+車輪ごとに PI 制御で duty を補正します（`/wheel_vels` と同じ 20 Hz 周期）。
+`dc_drive`（エンコーダなし）は、指令を duty に換算するだけの開ループです。
 
 - フィードフォワードは開ループと同じ換算（`max_linear` / `max_angular`）。摩擦や電池電圧の分を積分項が補います。
 - 開ループ用の `min_duty`（duty の下限）と `start_duty` / `kick_ms`（起動キック）は使いません。
@@ -294,13 +294,13 @@ mpremote connect /dev/ttyUSB0 cp motor_mine.py config.json :
 mpremote connect /dev/ttyUSB0 reset
 ```
 
-- `driver` を書かなければ標準の部品を使うので、今までの `config.json` はそのまま使えます。
+- `driver` を書かなければ標準の部品を使います。
 - ドライバーが動かないときは、その部品だけを止めて smabo-web に知らせます。モーターは、片方でも動かなければ両方を止めます。速度制御で走っているときにエンコーダーが読めなくなったら、走るのを止めます。
 - `lidar.driver` は再起動なしで変えられます（新しいファイルを送ったときは再起動が要ります）。ほかの `driver` を `POST /config` で変えると、自動で再起動します。
 
-**角度を読めるサーボ**（シリアルバスサーボなど）は、ドライバーに `read()` を書くと、実際の角度が `/joint_states` に出て、サーバーもその角度を使います（`/joints` の `reads_position` が `true` になります）。
+**角度を読めるサーボ**（シリアルバスサーボなど）は、ドライバーに `read()` を書くと、実際の角度が `/joint_states` に出て、サーバーもその角度を使います（`/joint_info` の `reads_position` が `true` になります）。
 起動したときは、最後の指令の角度へ動かず、今の角度で止まります。角度が読めないときは、その関節を `/joint_states` に出しません。
-PCA9685 のサーボは角度を返さないので、今までどおり、指令した角度が出ます。
+PCA9685 のサーボは角度を返さないので、指令した角度が出ます。
 
 ## センサーを足す
 
@@ -364,5 +364,5 @@ python -m pytest tests
 
 ## バージョンと互換性
 
-ほかの smabo リポジトリとは、同じ minor 番号（`0.2.x` など）どうしで組み合わせます。プロトコル番号の対応表は
+ほかの smabo リポジトリとは、同じ minor 番号（`0.2.x` など）どうしで組み合わせます。プロトコル番号の決まりは
 [smabo-protocol の README](https://github.com/smabo-smartphone-robot/smabo-protocol#バージョンと互換性) にあります。

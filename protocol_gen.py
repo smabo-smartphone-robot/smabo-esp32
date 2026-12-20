@@ -2,22 +2,22 @@
 
 Imported by server_link.py."""
 
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 4
 SOURCE_PREFIX = "/esp32"
 
 ADVERTISE = (
     ("/esp32/config",       "std_msgs/msg/String"),
-    ("/esp32/wheel_vel",    "smabo_interfaces/msg/WheelVel"),
+    ("/esp32/wheel_vels",   "smabo_interfaces/msg/WheelVels"),
     ("/esp32/joint_states", "sensor_msgs/msg/JointState"),
     ("/esp32/scan",         "sensor_msgs/msg/LaserScan"),
     ("/esp32/range",        "sensor_msgs/msg/Range"),
     ("/esp32/pong",         "std_msgs/msg/String"),
     ("/esp32/config_url",   "std_msgs/msg/String"),
-    ("/esp32/hello",        "std_msgs/msg/String"),
+    ("/esp32/hello",        "smabo_interfaces/msg/Hello"),
 )
 SUBSCRIBE = (
-    ("/cmd_vel",       "geometry_msgs/msg/Twist"),
-    ("/servo/command", "trajectory_msgs/msg/JointTrajectory"),
-    ("/ping",          "std_msgs/msg/String"),
-    ("/server/info",   "std_msgs/msg/String"),
+    ("/cmd_vel",          "geometry_msgs/msg/Twist"),
+    ("/joint_trajectory", "trajectory_msgs/msg/JointTrajectory"),
+    ("/ping",             "std_msgs/msg/String"),
+    ("/server/info",      "smabo_interfaces/msg/ServerInfo"),
 )

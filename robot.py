@@ -413,7 +413,7 @@ class Robot:
         Parameters
         ----------
         with_encoder : bool
-            If True, also create encoders and publish ``/wheel_vel``.
+            If True, also create encoders and publish ``/wheel_vels``.
 
         Returns
         -------
@@ -776,7 +776,7 @@ class Robot:
         Parameters
         ----------
         topic : str
-            The published topic (``/cmd_vel``, ``/servo/command`` or ``/ping``).
+            The published topic (``/cmd_vel``, ``/joint_trajectory`` or ``/ping``).
         msg : dict
             The ROS message payload for that topic.
 
@@ -790,7 +790,7 @@ class Robot:
                 ang = (msg.get("angular") or {}).get("z", 0.0)
                 self.drive.set_cmd_vel(lin, ang)
 
-        elif topic == "/servo/command":
+        elif topic == "/joint_trajectory":
             names  = msg.get("joint_names") or []
             points = msg.get("points") or []
             if names and points and self.servo_group is not None:

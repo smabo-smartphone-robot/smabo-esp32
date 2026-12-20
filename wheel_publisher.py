@@ -1,6 +1,6 @@
 """Wheel velocity publisher.
 
-Reads encoder deltas at the configured rate and publishes /wheel_vel
+Reads encoder deltas at the configured rate and publishes /wheel_vels
 (left and right wheel speeds in m/s + the actual integration interval dt).
 Pose integration (/odom) is done by the server (smabo-app).
 """
@@ -33,7 +33,7 @@ def trimmed(v_l, v_r, trim):
 
 
 class WheelPublisher:
-    """Reads encoders and publishes /wheel_vel for server-side integration."""
+    """Reads encoders and publishes /wheel_vels for server-side integration."""
 
     def __init__(self, cfg, enc_left, enc_right, on_measure=None, on_read=None):
         """``on_measure(left, right, dt)`` gets every sample (wheel speed control);
@@ -51,7 +51,7 @@ class WheelPublisher:
         return (2.0 * math.pi * r) / cpr
 
     async def run(self, publish):
-        """Loop forever, publishing ``/wheel_vel`` at the configured rate."""
+        """Loop forever, publishing ``/wheel_vels`` at the configured rate."""
         while True:
             rate = self.cfg.get("encoder.publish_rate")
             await asyncio.sleep(1.0 / rate if rate > 0 else 0.05)
@@ -77,7 +77,7 @@ class WheelPublisher:
             v_l, v_r = trimmed(d_l / actual_dt, d_r / actual_dt, self.cfg.get("dc.trim"))
             if self.on_measure is not None:
                 self.on_measure(v_l, v_r, actual_dt)
-            publish("/wheel_vel", {
+            publish("/wheel_vels", {
                 "left":  v_l,
                 "right": v_r,
                 "dt":    actual_dt,
