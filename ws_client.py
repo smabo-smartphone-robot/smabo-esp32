@@ -14,8 +14,10 @@ are "latest only": a newer one replaces the one still waiting, so a stream of
 big frames never holds more than one of them ahead of pongs and the rest.
 """
 
+import _thread
 import binascii
 import os
+import socket
 
 try:
     import uasyncio as asyncio
@@ -29,6 +31,29 @@ _MAX_QUEUED = 6144
 # a socket that takes longer than this to accept a frame is treated as dead
 # and the connection is rebuilt
 _SEND_TIMEOUT_S = 5
+
+
+async def _resolve(host, port):
+    """The address of ``host``, looked up in a thread.
+
+    getaddrinfo() holds its caller until it has an answer, about 12 s for a
+    ``.local`` name nobody has (the phone is off). asyncio would call it on the
+    event loop, where it would stop the REST API and every other task too.
+    """
+    out = []
+
+    def look_up():
+        try:
+            out.append(socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)[0][-1][0])
+        except Exception as e:
+            out.append(e)
+
+    _thread.start_new_thread(look_up, ())
+    while not out:
+        await asyncio.sleep(0.05)
+    if isinstance(out[0], Exception):
+        raise out[0]
+    return out[0]
 
 
 def _mask_frame(payload, opcode=0x1):
@@ -215,7 +240,8 @@ class WSClient:
             await asyncio.sleep(3)
 
     async def _connect_and_run(self):
-        reader, writer = await asyncio.open_connection(self.host, self.port)
+        addr = await _resolve(self.host, self.port)
+        reader, writer = await asyncio.open_connection(addr, self.port)
         self._queue = []
         self._queued = 0
         self._latest = {}
