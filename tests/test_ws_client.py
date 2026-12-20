@@ -1,6 +1,9 @@
 """ws_client: frames are masked correctly and sent by one task, without piling up."""
 
 import asyncio
+import time
+
+import pytest
 
 import ws_client
 from ws_client import WSClient, _apply_mask, _mask_frame
@@ -153,4 +156,31 @@ def test_sent_keyed_frame_is_forgotten():
         await asyncio.sleep(0.03)
         sender.cancel()
         assert len(w.written) == 2
+    asyncio.run(go())
+
+
+def test_looking_up_the_server_does_not_stop_the_other_tasks(monkeypatch):
+    def slow(host, port, *_):
+        time.sleep(0.3)
+        if host == "nobody.local":
+            raise OSError(-202)
+        return [(0, 0, 0, "", ("10.0.0.1", port))]
+    monkeypatch.setattr(ws_client.socket, "getaddrinfo", slow)
+
+    async def go():
+        gaps = []
+
+        async def beat():
+            last = time.monotonic()
+            while True:
+                await asyncio.sleep(0.01)
+                now = time.monotonic()
+                gaps.append(now - last)
+                last = now
+        task = asyncio.create_task(beat())
+        assert await ws_client._resolve("smabo-app.local", 9090) == "10.0.0.1"
+        with pytest.raises(OSError):
+            await ws_client._resolve("nobody.local", 9090)
+        task.cancel()
+        assert max(gaps) < 0.2
     asyncio.run(go())

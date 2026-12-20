@@ -202,7 +202,8 @@ flowchart TB
 ### 設定 REST API
 
 config / mode は ESP32 の HTTP サーバ（既定 `:80`）にあります。smabo-web はサーバーの
-`/devices/esp32/…` を通して読み書きします。ブラウザから直接呼べるよう、CORS はすべて許可しています。
+`/devices/esp32/…` を通して読み書きします。LAN の中で開いたページからは、直接呼ぶこともできます。
+ほかのサイトのページから呼ぶと 403 を返します（`origin.py`）。
 ペアリングやパスワードはないので、同じ Wi-Fi の誰でも設定を変えられます。
 
 ![smabo-web の「設定」タブの ESP32 の設定](docs/images/config_ja.webp)
@@ -340,7 +341,7 @@ mpremote connect /dev/ttyUSB0 reset
 | `driver` | （必須） | `sensor_<driver>.py` の名前の部分 |
 | `x` / `y` | `0` | 取り付け位置 (m)。車輪の付いた本体の中心（`base_link`）から、前と左が正。本体の前の端は `x` が約 `0.07` |
 | `yaw_deg` | `0` | 向き（度）。左回りが正で、`90` は左、`180` は後ろ |
-| `max_range` | `2.0` | 測れるいちばん遠い距離 (m)。`None` のときは、この値を送る |
+| `max_range` | `2.0` | 測れるいちばん遠い距離 (m)。`read()` が `None` のときや、これより遠いときは `null` を送る |
 | `min_range` / `fov_deg` / `radiation_type` | `0` | 測れるいちばん近い距離 (m) / 広がりの角度（度） / 超音波は `0`、赤外線は `1` |
 | `rate` | `10` | 1 秒に測る回数（5 以上） |
 | `enabled` | `true` | `false` で止める |

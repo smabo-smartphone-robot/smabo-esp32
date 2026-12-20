@@ -193,7 +193,7 @@ Main topics:
 ### Settings REST API
 
 config / mode live on the ESP32's HTTP server (default `:80`). smabo-web reads and writes them through the server's
-`/devices/esp32/…`. CORS allows all origins, so a browser can also call it directly.
+`/devices/esp32/…`. A page opened on the local network can also call it directly; pages of other sites get 403 (`origin.py`).
 There is no pairing or password: anyone on the same Wi-Fi can change the settings.
 
 ![The ESP32 settings in smabo-web's Config tab](docs/images/config_en.webp)
@@ -330,7 +330,7 @@ mpremote connect /dev/ttyUSB0 reset
 | `driver` | (required) | the name part of `sensor_<driver>.py` |
 | `x` / `y` | `0` | where it sits (m) from the centre of the wheeled body (`base_link`), front and left positive. The body's front edge is at about `x` = `0.07` |
 | `yaw_deg` | `0` | which way it looks (degrees), counter-clockwise positive: `90` is left, `180` is back |
-| `max_range` | `2.0` | the farthest it measures (m); sent when `read()` gives `None` |
+| `max_range` | `2.0` | the farthest it measures (m); `null` is sent when `read()` gives `None` or more than this |
 | `min_range` / `fov_deg` / `radiation_type` | `0` | the nearest it measures (m) / how wide it looks (degrees) / `0` ultrasound, `1` infrared |
 | `rate` | `10` | readings per second (5 or more) |
 | `enabled` | `true` | `false` turns it off |

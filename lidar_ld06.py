@@ -440,7 +440,7 @@ class Ld06:
             if j:
                 out[p] = 44                 # ,
                 p += 1
-            p = _put_m(out, p, r[j])        # 0.0 = no return (ignored by Nav2)
+            p = _put_m(out, p, r[j])        # null = no return
         tail = b'],"intensities":[]}'
         out[p:p + len(tail)] = tail
         p += len(tail)
@@ -458,12 +458,10 @@ Lidar = Ld06      # the name drivers.py looks for
 
 
 def _put_m(out, p, mm):
-    """Write ``mm`` as metres ("1.234", "0.0") into ``out`` at ``p``; the new position."""
+    """Write ``mm`` as metres ("1.234"; 0: "null", no return) into ``out`` at ``p``; the new position."""
     if mm == 0:
-        out[p] = 48                         # 0
-        out[p + 1] = 46                     # .
-        out[p + 2] = 48
-        return p + 3
+        out[p:p + 4] = b"null"
+        return p + 4
     m = mm // 1000
     f = mm % 1000
     if m >= 10:

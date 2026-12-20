@@ -90,7 +90,7 @@ def test_an_async_read_and_nothing_in_reach(tmp_path, driver):
         robot, ws = _robot(tmp_path, {"front": {"driver": "slow", "max_range": 1.2}})
         robot.start()
         await asyncio.sleep(0.03)
-        assert ws.ranges()[0]["range"] == 1.2
+        assert ws.ranges()[0]["range"] is None      # nothing in reach
     asyncio.run(run())
 
 

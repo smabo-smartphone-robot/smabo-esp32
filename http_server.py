@@ -1,7 +1,8 @@
 """Minimal async HTTP server exposing the config/mode REST API.
 
 smabo-web reaches it through the server's /devices/esp32/... relay, or
-directly (CORS is open, as browsers call it from another origin):
+directly, when its page was served on the local network (origin.py; pages of
+other sites get 403):
 
     GET  /config           → full live config (JSON, wifi.password shown as "****")
     POST /config  {patch}  → deep-merge a config patch (may reboot)
@@ -22,13 +23,15 @@ try:
 except ImportError:
     import asyncio
 
+from origin import origin_allowed
 
-_STATUS = {200: "OK", 204: "No Content", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found"}
+_STATUS = {200: "OK", 204: "No Content", 400: "Bad Request", 403: "Forbidden", 404: "Not Found"}
 
 _CORS = (
-    "Access-Control-Allow-Origin: *\r\n"
+    "Access-Control-Allow-Origin: %s\r\n"
     "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
     "Access-Control-Allow-Headers: Content-Type\r\n"
+    "Vary: Origin\r\n"
 )
 
 
@@ -71,6 +74,7 @@ class ConfigHTTPServer:
             path = parts[1] if len(parts) > 1 else "/"
 
             length = 0
+            host = origin = None
             while True:
                 line = await reader.readline()
                 if not line or line == b"\r\n":
@@ -81,9 +85,16 @@ class ConfigHTTPServer:
                         length = int(low.split(":", 1)[1].strip())
                     except ValueError:
                         length = 0
+                elif low.startswith("host:"):
+                    host = low.split(":", 1)[1].strip()
+                elif low.startswith("origin:"):
+                    origin = low.split(":", 1)[1].strip()
 
+            if not origin_allowed(host, origin):
+                await self._json(writer, 403, {"error": "forbidden"})
+                return
             body = await self._read_exact(reader, length) if length else b""
-            await self._route(writer, method, path, body)
+            await self._route(writer, method, path, body, origin)
         except Exception as e:
             print("http error:", e)
         finally:
@@ -104,38 +115,39 @@ class ConfigHTTPServer:
     # ------------------------------------------------------------------ #
     # routing
     # ------------------------------------------------------------------ #
-    async def _route(self, writer, method, path, body):
+    async def _route(self, writer, method, path, body, origin=None):
+        cors = _CORS % origin if origin else ""
         if method == "OPTIONS":           # CORS preflight
-            await self._send(writer, 204, "")
+            await self._send(writer, 204, "", cors=cors)
             return
 
         if "?" in path:
             path = path.split("?", 1)[0]
 
         if path == "/config" and method == "GET":
-            await self._json(writer, 200, self.robot.config_json())
+            await self._json(writer, 200, self.robot.config_json(), cors)
 
         elif path == "/config" and method == "POST":
             patch = self._parse(body)
             if patch is None:
-                await self._json(writer, 400, {"error": "bad json"})
+                await self._json(writer, 400, {"error": "bad json"}, cors)
             else:
                 self.robot.set_config(patch)
-                await self._json(writer, 200, {"ok": True})
+                await self._json(writer, 200, {"ok": True}, cors)
 
         elif path == "/mode" and method == "POST":
             modes = self._parse(body)
             if modes is None:
-                await self._json(writer, 400, {"error": "bad json"})
+                await self._json(writer, 400, {"error": "bad json"}, cors)
             else:
                 self.robot.set_mode(modes)
-                await self._json(writer, 200, {"ok": True})
+                await self._json(writer, 200, {"ok": True}, cors)
 
         elif path == "/status" and method == "GET":
-            await self._json(writer, 200, self.robot.status_json())
+            await self._json(writer, 200, self.robot.status_json(), cors)
 
         else:
-            await self._json(writer, 404, {"error": "not found"})
+            await self._json(writer, 404, {"error": "not found"}, cors)
 
     def _parse(self, body):
         """Return the decoded JSON body, ``{}`` if empty, or None if invalid."""
@@ -149,10 +161,10 @@ class ConfigHTTPServer:
     # ------------------------------------------------------------------ #
     # responses
     # ------------------------------------------------------------------ #
-    async def _json(self, writer, status, obj):
-        await self._send(writer, status, json.dumps(obj), "application/json")
+    async def _json(self, writer, status, obj, cors=""):
+        await self._send(writer, status, json.dumps(obj), "application/json", cors)
 
-    async def _send(self, writer, status, payload, ctype="text/plain"):
+    async def _send(self, writer, status, payload, ctype="text/plain", cors=""):
         data = payload.encode() if isinstance(payload, str) else payload
         head = (
             "HTTP/1.1 %d %s\r\n"
@@ -161,7 +173,7 @@ class ConfigHTTPServer:
             "Content-Length: %d\r\n"
             "Connection: close\r\n"
             "\r\n"
-        ) % (status, _STATUS.get(status, "OK"), _CORS, ctype, len(data))
+        ) % (status, _STATUS.get(status, "OK"), cors, ctype, len(data))
         writer.write(head.encode())
         if data:
             writer.write(data)

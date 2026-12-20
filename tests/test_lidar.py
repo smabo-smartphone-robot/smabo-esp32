@@ -176,8 +176,8 @@ def test_scan_json_is_a_valid_laserscan():
                + yd_packet(2, 12, [900] * 11))
     msg = out[0][1]
     assert msg["header"]["frame_id"] == "laser"
-    assert len(msg["ranges"]) == 360 and all(isinstance(r, float) for r in msg["ranges"])
-    assert msg["ranges"][15] == 16.383 and msg["ranges"][355] == 0.007 and msg["ranges"][0] == 0.0
+    assert len(msg["ranges"]) == 360 and all(r is None or isinstance(r, float) for r in msg["ranges"])
+    assert msg["ranges"][15] == 16.383 and msg["ranges"][355] == 0.007 and msg["ranges"][0] is None
     assert abs(msg["angle_increment"] - 2 * math.pi / 360) < 1e-6
     assert msg["range_max"] == 12.0 and msg["intensities"] == []
     assert len(lidar._out) >= 512 + 7 * 360

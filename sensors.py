@@ -35,8 +35,9 @@ _MIN_RATE = 5
 def range_msg(name, spec, distance, now_ms):
     """``distance`` (m; None = nothing in reach) as a sensor_msgs/Range."""
     far = float(spec.get("max_range", 2.0))
-    if distance is None or distance > far:
-        distance = far                      # at max_range = nothing there
+    if distance is not None:
+        # None (null in JSON, +Inf in ROS): nothing within reach (REP 117)
+        distance = None if distance > far else max(0.0, float(distance))
     return {
         "header": {"stamp": {"sec": now_ms // 1000, "nanosec": (now_ms % 1000) * 1000000},
                    "frame_id": name},
@@ -44,7 +45,7 @@ def range_msg(name, spec, distance, now_ms):
         "field_of_view": float(spec.get("fov_deg", 0.0)) * 0.017453292519943295,
         "min_range": float(spec.get("min_range", 0.0)),
         "max_range": far,
-        "range": max(0.0, float(distance)),
+        "range": distance,
     }
 
 
