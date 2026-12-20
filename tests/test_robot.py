@@ -122,3 +122,27 @@ def test_status_over_http(tmp_path):
     import json
     assert sent[0].startswith(b"HTTP/1.1 200")
     assert json.loads(sent[1])["servo_driver"] is False
+
+
+def test_http_lets_in_only_pages_of_the_local_network(tmp_path):
+    from http_server import ConfigHTTPServer
+
+    async def ask(headers):
+        srv = await asyncio.start_server(ConfigHTTPServer(_robot(tmp_path))._handle, "127.0.0.1", 0)
+        reader, writer = await asyncio.open_connection(*srv.sockets[0].getsockname())
+        writer.write(("GET /status HTTP/1.1\r\n" + "".join(h + "\r\n" for h in headers) + "\r\n").encode())
+        got = (await reader.read()).decode()
+        writer.close()
+        srv.close()
+        return got
+
+    async def run():
+        assert "Access-Control" not in await ask(["Host: 192.168.1.8"])                # a program
+        ok = await ask(["Host: 192.168.1.8", "Origin: http://localhost:5173"])
+        assert ok.startswith("HTTP/1.1 200") and "Allow-Origin: http://localhost:5173\r\n" in ok
+        for bad in (["Host: 192.168.1.8", "Origin: http://evil.example"],
+                    ["Host: 192.168.1.8", "Origin: null"],
+                    ["Host: evil.example"],):                                          # DNS rebinding
+            got = await ask(bad)
+            assert got.startswith("HTTP/1.1 403") and "Access-Control" not in got
+    asyncio.run(run())
