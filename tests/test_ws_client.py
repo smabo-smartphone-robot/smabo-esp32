@@ -51,7 +51,7 @@ class SlowWriter:
 
 def test_one_sender_and_busy_link_drops_frames():
     async def go():
-        ws = WSClient("h", 1, "/", lambda c, t: None)
+        ws = WSClient("h", 1, lambda c, t: None)
         w = SlowWriter()
         ws._writer = w
         sender = asyncio.create_task(ws._send_loop(w))
@@ -81,7 +81,7 @@ def test_stuck_socket_ends_the_connection(monkeypatch):
     monkeypatch.setattr(ws_client, "_SEND_TIMEOUT_S", 0.05)
 
     async def go():
-        ws = WSClient("h", 1, "/", lambda c, t: None)
+        ws = WSClient("h", 1, lambda c, t: None)
         w = StuckWriter()
         ws._writer = w
         done = asyncio.Event()
@@ -100,7 +100,7 @@ def test_raw_json_publish_makes_one_valid_frame():
     sent = []
 
     class FakeWs:
-        def broadcast(self, payload, key=None):
+        def broadcast(self, payload, key=None, must=False):
             sent.append(_mask_frame(payload))
 
     body = bytearray(b'{"ranges":[1.0,0.0],"x":"' + b"y" * 300 + b'"}')
@@ -131,7 +131,7 @@ def test_native_mask_is_used_only_if_it_matches(monkeypatch):
 
 
 def test_keyed_frames_are_latest_only():
-    ws = WSClient("h", 1, "/", lambda c, t: None)
+    ws = WSClient("h", 1, lambda c, t: None)
     ws._writer = SlowWriter()
     ws.broadcast("s" * 2000, key="/scan")
     ws.broadcast("pong-1")
@@ -145,7 +145,7 @@ def test_keyed_frames_are_latest_only():
 
 def test_sent_keyed_frame_is_forgotten():
     async def go():
-        ws = WSClient("h", 1, "/", lambda c, t: None)
+        ws = WSClient("h", 1, lambda c, t: None)
         w = SlowWriter()
         ws._writer = w
         sender = asyncio.create_task(ws._send_loop(w))
@@ -184,3 +184,15 @@ def test_looking_up_the_server_does_not_stop_the_other_tasks(monkeypatch):
         task.cancel()
         assert max(gaps) < 0.2
     asyncio.run(go())
+
+
+def test_what_is_said_once_is_never_dropped():
+    """The introduction of a robot with many joints is larger than the queue."""
+    from server_link import ServerLink
+    ws = ws_client.WSClient("h", 1, None)
+    ws._writer = object()
+    joints = {"joint_%d" % i: {"min_rad": -1.5, "max_rad": 1.5, "channel": i} for i in range(40)}
+    ServerLink(ws).handshake({"servos": {"joints": joints}, "modes": {"servos": True}})
+    assert ws.dropped == 0 and ws._queued > ws_client._MAX_QUEUED
+    ws.broadcast("a reading")          # a stream still gives way to them
+    assert ws.dropped == 1

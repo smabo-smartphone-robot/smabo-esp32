@@ -136,6 +136,27 @@ DEFAULTS = {
         "joint_states_rate": 20.0,
     },
 
+    # -----------------------------------------------------------------------
+    # The shape of the arm(s), told on /joint_info (robot_info.py) while all of
+    # its joints are among the servos: the server's tools can then move the tip.
+    # One step per joint from base_link to the tip, as in a URDF: go by "xyz"
+    # (m), turn by "rpy" (rad, optional), then turn about "axis" by the joint.
+    # These are smabo's (smabo_description/urdf/smabo_arm.xacro); "keep_out" is
+    # smabo's body with the phone in front, 5 mm wider: the arm stays out of it.
+    # -----------------------------------------------------------------------
+    "arms": [{
+        "name": "arm",
+        "steps": [
+            {"xyz": [0.010, 0.0, 0.105], "joint": "arm_joint_1", "axis": [0.0, 0.0, 1.0]},
+            {"xyz": [0.0, 0.0, 0.0365], "joint": "arm_joint_2", "axis": [0.0, 1.0, 0.0]},
+            {"xyz": [0.0, 0.0, 0.0515], "joint": "arm_joint_3", "axis": [0.0, 1.0, 0.0]},
+            {"xyz": [0.0125, 0.0012, 0.06745]},
+        ],
+        "gripper_joint": "arm_joint_4",
+        "gripper_open": 1.5707963, "gripper_closed": -1.5707963,
+        "keep_out": [{"min": [-0.06, -0.08, 0.0], "max": [0.067, 0.08, 0.095]}],
+    }],
+
     "dc": {
         "driver": "tb6612",        # motor_<driver>.py; it reads "pins" and "pwm_freq"
         # Default targets the classic (non-S3) ESP32 DevKit. These 7 pads sit

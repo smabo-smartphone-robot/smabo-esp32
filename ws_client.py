@@ -8,7 +8,8 @@ server→client frames are unmasked.
 Outgoing frames go through one queue that a single sender task writes out, so
 only one drain() ever waits on the socket. When the link is slower than what
 we publish (e.g. /scan over weak Wi-Fi), new frames are dropped once
-_MAX_QUEUED bytes are waiting, instead of piling up. A send error ends the
+_MAX_QUEUED bytes are waiting, instead of piling up (all but those sent with
+``must``: they are said once, so nothing would make up for them). A send error ends the
 connection and the client reconnects. Frames sent with a ``key`` (e.g. /scan)
 are "latest only": a newer one replaces the one still waiting, so a stream of
 big frames never holds more than one of them ahead of pongs and the rest.
@@ -134,10 +135,9 @@ class WSClient:
     ``on_message(text)`` is called for each text frame from the server.
     """
 
-    def __init__(self, host, port, path, on_message, on_connect=None):
+    def __init__(self, host, port, on_message, on_connect=None):
         self.host = host
         self.port = port
-        self.path = path
         self.on_message = on_message   # callable(text)
         self.on_connect = on_connect   # optional callable() run after each connect
         self._writer = None
@@ -150,15 +150,18 @@ class WSClient:
     # ------------------------------------------------------------------ #
     # Public API
     # ------------------------------------------------------------------ #
-    def broadcast(self, text, key=None):
+    def broadcast(self, text, key=None, must=False):
         """Send text to the server.
+
+        With ``must``, it waits its turn even when the queue is full: for what
+        is said once (who we are, the settings), not for a stream of readings.
 
         With ``key``, only the newest frame of that key waits to be sent: one
         still in the queue is replaced (used for /scan).
         """
-        self._send(text, key)
+        self._send(text, key, must)
 
-    def _send(self, text, key=None):
+    def _send(self, text, key=None, must=False):
         if self._writer is None:
             return
         if key is not None:
@@ -173,7 +176,7 @@ class WSClient:
                 old = None
         # check the room first, so a busy link costs no frame building
         size = sum(len(p) for p in text) if isinstance(text, tuple) else len(text)
-        if self._queued + size + 14 > _MAX_QUEUED:
+        if not must and self._queued + size + 14 > _MAX_QUEUED:
             self._drop()
             return
         try:
@@ -181,7 +184,7 @@ class WSClient:
         except MemoryError:
             self._drop()
             return
-        if self._enqueue(frame) and key is not None:
+        if self._enqueue(frame, must) and key is not None:
             self._latest[key] = frame
 
     def _drop(self):
@@ -250,7 +253,7 @@ class WSClient:
         try:
             await self._handshake(reader, writer)
             self._writer = writer
-            print("WSClient: connected to %s:%d%s" % (self.host, self.port, self.path))
+            print("WSClient: connected to %s:%d" % (self.host, self.port))
             if self.on_connect is not None:
                 try:
                     res = self.on_connect()
@@ -272,13 +275,13 @@ class WSClient:
     async def _handshake(self, reader, writer):
         key = binascii.b2a_base64(os.urandom(16)).strip().decode()
         writer.write((
-            "GET %s HTTP/1.1\r\n"
+            "GET / HTTP/1.1\r\n"
             "Host: %s:%d\r\n"
             "Upgrade: websocket\r\n"
             "Connection: Upgrade\r\n"
             "Sec-WebSocket-Key: %s\r\n"
             "Sec-WebSocket-Version: 13\r\n\r\n"
-            % (self.path, self.host, self.port, key)
+            % (self.host, self.port, key)
         ).encode())
         await writer.drain()
         # Discard response headers
