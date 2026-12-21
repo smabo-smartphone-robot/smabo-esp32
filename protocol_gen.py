@@ -2,7 +2,7 @@
 
 Imported by server_link.py."""
 
-PROTOCOL_VERSION = 5
+PROTOCOL_VERSION = 6
 ENDPOINT = "/esp32"   # the WebSocket path: the server knows the role from it
 
 ADVERTISE = (
