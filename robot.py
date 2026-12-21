@@ -812,7 +812,7 @@ class Robot:
         elif topic == "/ping":
             # Application-level echo so smabo-web can measure end-to-end WS
             # reachability (web → server → ESP32 → server → web). Mirror the
-            # payload back on /pong unchanged; publish() adds the /esp32 prefix.
+            # payload back on /pong unchanged.
             # std_msgs/String shape: {"data": "<token>"} (an opaque token the
             # web side matches to compute the round-trip time).
             self.publish("/pong", {"data": (msg or {}).get("data", "")})

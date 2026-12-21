@@ -17,6 +17,7 @@ except ImportError:
 from config import Config
 from servo_bank import ServoBank
 from ws_client import WSClient
+from protocol_gen import ENDPOINT
 from http_server import ConfigHTTPServer
 from robot import Robot
 import wifi_manager
@@ -41,12 +42,12 @@ async def amain():
         # server odometry. (config itself is set over REST.)
         return robot_ref["robot"].on_server_connect()
 
-    # The server serves the rosbridge handshake at "/"; server.path overrides.
-    ws_path = cfg.get("server.path") or "/"
+    # The path is our role: the server treats this connection as a device
+    # that moves the robot.
     ws = WSClient(
         host=cfg.get("server.host"),
         port=cfg.get("server.port"),
-        path=ws_path,
+        path=ENDPOINT,
         on_message=on_message,
         on_connect=on_connect,
     )

@@ -172,9 +172,9 @@ flowchart TB
 
 ## Protocol
 
-At startup it connects as a client to the server (`ws://<server-host>:<port>/`, set by `server` in `config.json`) and exchanges JSON. The format is compatible with rosbridge v2.0.
+At startup it connects as a client to the server (`ws://<server-host>:<port>/esp32`, set by `server` in `config.json`) and exchanges JSON. The format is compatible with rosbridge v2.0.
 
-On every connection it **advertises** the topics it sends and **subscribes** to the topics it receives, then sends a config snapshot. Sent topics carry the source prefix `/esp32`, which the server strips. The implementation is `server_link.py`.
+On every connection it **advertises** the topics it sends and **subscribes** to the topics it receives, then sends a config snapshot. The server tells from the path it connected to (`/esp32`) that this is a device that moves the robot. The implementation is `server_link.py`.
 
 Main topics:
 
@@ -206,7 +206,7 @@ There is no pairing or password: anyone on the same Wi-Fi can change the setting
 | `POST` | `/mode`   | Enables/disables subsystems (servos / dc_drive / encoder_drive / lidar) |
 
 The server's odometry integration needs the wheel geometry, covariances and frame names,
-so the ESP32 sends its config on `/esp32/config` to the server when it connects and when config/mode change
+so the ESP32 sends its config on `/config` to the server when it connects and when config/mode change
 (for the odom sync; not passed on to the web, but programs outside the phone receive it).
 
 ## ROS 2

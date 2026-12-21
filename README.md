@@ -181,9 +181,9 @@ flowchart TB
 
 ## 通信プロトコル
 
-起動時にサーバー（`ws://<server-host>:<port>/`、接続先は `config.json` の `server` で指定）へクライアントとして接続し、JSON送受信します。フォーマットはrosbridgeの v2.0 互換。
+起動時にサーバー（`ws://<server-host>:<port>/esp32`、接続先は `config.json` の `server` で指定）へクライアントとして接続し、JSON送受信します。フォーマットはrosbridgeの v2.0 互換。
 
-接続のたびに、送信トピックを **advertise**、受信トピックを **subscribe** してから config スナップショットを送ります。送信トピックには送信元 prefix `/esp32` が付き、サーバーが剥がします。実装は `server_link.py` です。
+接続のたびに、送信トピックを **advertise**、受信トピックを **subscribe** してから config スナップショットを送ります。サーバーは、つないだパス（`/esp32`）で、ロボットを動かす機器からの接続だと見分けます。実装は `server_link.py` です。
 
 主なトピック:
 
@@ -216,7 +216,7 @@ config / mode は ESP32 の HTTP サーバ（既定 `:80`）にあります。sm
 | `POST` | `/mode`   | サブシステムの有効/無効（servos / dc_drive / encoder_drive / lidar） |
 
 サーバーのオドメトリ積分は車輪ジオメトリ・共分散・frame 名を必要とするため、
-ESP32 はサーバーへの接続時および config/mode 変更時に、config を `/esp32/config` で
+ESP32 はサーバーへの接続時および config/mode 変更時に、config を `/config` で
 サーバーに送ります（odom の同期用。web へは流れず、外部のプログラムには届きます）。
 
 
