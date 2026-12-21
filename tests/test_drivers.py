@@ -26,7 +26,7 @@ class _Ws:
         return [f["message"] for f in self.frames if f["op"] == "notice"]
 
     def last(self, topic):
-        return [f["msg"] for f in self.frames if f["op"] == "publish" and f["topic"] == "/esp32" + topic][-1]
+        return [f["msg"] for f in self.frames if f["op"] == "publish" and f["topic"] == topic][-1]
 
 
 @pytest.fixture

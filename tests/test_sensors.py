@@ -21,7 +21,7 @@ class _Ws:
         self.frames.append(json.loads(text))
 
     def ranges(self):
-        return [f["msg"] for f in self.frames if f.get("topic") == "/esp32/range"]
+        return [f["msg"] for f in self.frames if f.get("topic") == "/range"]
 
     def notices(self):
         return [f["message"] for f in self.frames if f["op"] == "notice"]

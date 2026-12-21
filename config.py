@@ -89,9 +89,6 @@ DEFAULTS = {
     "server": {
         "host": "192.168.1.100",
         "port": 9090,
-        # WebSocket path. "" = "/", where the server accepts the rosbridge
-        # handshake.
-        "path": "",
     },
     # REST API (http_server.py)
     "http": {"port": 80},

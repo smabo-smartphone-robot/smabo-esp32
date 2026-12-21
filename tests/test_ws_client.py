@@ -109,7 +109,7 @@ def test_raw_json_publish_makes_one_valid_frame():
     mask = f[4:8]
     text = bytes(b ^ mask[i % 4] for i, b in enumerate(f[8:]))
     frame = json.loads(text)
-    assert frame["op"] == "publish" and frame["topic"] == "/esp32/scan"
+    assert frame["op"] == "publish" and frame["topic"] == "/scan"
     assert frame["msg"]["ranges"] == [1.0, 0.0]
 
 

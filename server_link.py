@@ -21,9 +21,9 @@ handshake:
   inbound      {"op":"publish","topic":"/cmd_vel" | "/joint_trajectory" | "/ping", ...}
                /server/info  {protocol, server, version, ...}: warn if N differs
 
-The ``/esp32`` source prefix lets the server tell who sent a message; it strips
-it and delivers the canonical name. The tables come from smabo-protocol
-(protocol_gen.py, generated; do not edit it by hand).
+The ESP32 connects to the server's ``/esp32`` path (protocol_gen.ENDPOINT),
+which tells the server it is a device that moves the robot. The tables come
+from smabo-protocol (protocol_gen.py, generated; do not edit it by hand).
 
 Config and mode themselves are set over REST (http_server.py), not here.
 """
@@ -32,7 +32,7 @@ import json
 
 # The topic tables and protocol number are generated from smabo-protocol
 # (protocol_gen.py); this firmware's version is sent with them on /hello.
-from protocol_gen import ADVERTISE, PROTOCOL_VERSION, SOURCE_PREFIX, SUBSCRIBE  # noqa: F401
+from protocol_gen import ADVERTISE, ENDPOINT, PROTOCOL_VERSION, SUBSCRIBE  # noqa: F401
 
 CLIENT_NAME = "smabo-esp32"
 FIRMWARE_VERSION = "0.2.0"
@@ -53,18 +53,18 @@ class ServerLink:
         self.ws.broadcast(json.dumps(frame))
 
     def publish(self, topic, msg):
-        """Publish ``msg`` on the canonical ``topic`` (the /esp32 prefix is added).
+        """Publish ``msg`` on ``topic``.
 
         ``msg`` is a dict, or already-encoded JSON (bytes / memoryview), which
         is copied into the frame as is: /scan uses this to avoid building a
         large dict and string on the ESP32's small heap.
         """
         if isinstance(msg, (bytes, bytearray, memoryview)):
-            head = '{"op":"publish","topic":"%s%s","msg":' % (SOURCE_PREFIX, topic)
+            head = '{"op":"publish","topic":"%s","msg":' % topic
             # latest only: a newer one replaces one still waiting to be sent
             self.ws.broadcast((head.encode(), msg, b"}"), key=topic)
             return
-        self._send({"op": "publish", "topic": SOURCE_PREFIX + topic, "msg": msg})
+        self._send({"op": "publish", "topic": topic, "msg": msg})
 
     def notice(self, message):
         """Send a human-readable notice (shown in smabo-web)."""
