@@ -2,18 +2,19 @@
 
 Imported by server_link.py."""
 
-PROTOCOL_VERSION = 6
-ENDPOINT = "/esp32"   # the WebSocket path: the server knows the role from it
+PROTOCOL_VERSION = 7
 
 ADVERTISE = (
-    ("/config",       "std_msgs/msg/String"),
-    ("/wheel_vels",   "smabo_interfaces/msg/WheelVels"),
-    ("/joint_states", "sensor_msgs/msg/JointState"),
-    ("/scan",         "sensor_msgs/msg/LaserScan"),
-    ("/range",        "sensor_msgs/msg/Range"),
-    ("/pong",         "std_msgs/msg/String"),
-    ("/config_url",   "std_msgs/msg/String"),
-    ("/hello",        "smabo_interfaces/msg/Hello"),
+    ("/config",            "std_msgs/msg/String"),
+    ("/joint_info",        "smabo_interfaces/msg/JointInfo"),
+    ("/mobile_robot_info", "smabo_interfaces/msg/MobileRobotInfo"),
+    ("/sensor_info",       "smabo_interfaces/msg/SensorInfo"),
+    ("/wheel_vels",        "smabo_interfaces/msg/WheelVels"),
+    ("/joint_states",      "sensor_msgs/msg/JointState"),
+    ("/scan",              "sensor_msgs/msg/LaserScan"),
+    ("/range",             "sensor_msgs/msg/Range"),
+    ("/pong",              "std_msgs/msg/String"),
+    ("/hello",             "smabo_interfaces/msg/Hello"),
 )
 SUBSCRIBE = (
     ("/cmd_vel",          "geometry_msgs/msg/Twist"),

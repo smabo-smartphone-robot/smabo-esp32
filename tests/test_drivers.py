@@ -19,7 +19,7 @@ class _Ws:
     def __init__(self):
         self.frames = []
 
-    def broadcast(self, text, key=None):
+    def broadcast(self, text, key=None, must=False):
         self.frames.append(json.loads(text if isinstance(text, str) else b"".join(text)))
 
     def notices(self):

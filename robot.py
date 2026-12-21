@@ -168,36 +168,17 @@ class Robot:
         return data
 
     def sync_config_to_server(self):
-        """Send the config snapshot to the server (its odometry needs the wheel
-        geometry / covariance / frame names). Called on every server (re)connect
-        and after each REST config/mode change."""
+        """Tell the server what the robot is and its settings, after each REST
+        config/mode change."""
         self.link.send_config(self._config_for_server())
 
     def on_server_connect(self):
-        """WSClient ``on_connect`` hook: advertise, subscribe, send config."""
-        self.link.handshake(self._config_for_server(), self.config_url())
+        """WSClient ``on_connect`` hook: advertise, subscribe, say what we are."""
+        self.link.handshake(self._config_for_server())
         if self._lidar_alive():
             self._problem("lidar driver", None)
         for text in self._problems.values():
             self._notice(text)
-
-    def config_url(self):
-        """Our REST base URL (``http://<STA ip>:<http.port>``), or None offline."""
-        try:
-            import network
-            ip = network.WLAN(network.STA_IF).ifconfig()[0]
-        except Exception:
-            return None
-        if not ip or ip == "0.0.0.0":
-            return None
-        port = self.cfg.get("http.port")
-        return "http://%s" % ip if port == 80 else "http://%s:%d" % (ip, port)
-
-    async def announce_config_url_task(self, interval=5.0):
-        """Repeat /config_url so a smabo-web that connects later still gets it."""
-        while True:
-            await asyncio.sleep(interval)
-            self.link.send_config_url(self.config_url())
 
     # ------------------------------------------------------------------ #
     # config / mode REST API (called by http_server.ConfigHTTPServer)

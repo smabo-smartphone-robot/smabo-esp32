@@ -28,6 +28,7 @@ def test_reboot_reasons():
 # apply_modes: the drive restarts only when its mode changes
 # ---------------------------------------------------------------------------
 import asyncio  # noqa: E402
+import json  # noqa: E402
 
 from config import Config  # noqa: E402
 from robot import Robot  # noqa: E402
@@ -146,3 +147,25 @@ def test_http_lets_in_only_pages_of_the_local_network(tmp_path):
             got = await ask(bad)
             assert got.startswith("HTTP/1.1 403") and "Access-Control" not in got
     asyncio.run(run())
+
+
+# ---------------------------------------------------------------------------
+# connecting: who and what we are, without the Wi-Fi password
+# ---------------------------------------------------------------------------
+def test_on_connecting_it_says_who_and_what_it_is(tmp_path):
+    class Ws:
+        sent = []
+
+        def broadcast(self, text, key=None, must=False):
+            self.sent.append(json.loads(text))
+
+    cfg = Config(str(tmp_path / "config.json"))
+    cfg.update({"wifi": {"password": "secret"}, "modes": {"encoder_drive": True}})
+    r = Robot(cfg, servos=None, ws=Ws())
+    r.on_server_connect()
+    said = {f["topic"]: f["msg"] for f in Ws.sent if f["op"] == "publish"}
+    assert said["/hello"]["client"] == "smabo-esp32" and said["/hello"]["http_port"] == 80
+    assert said["/mobile_robot_info"]["measured"] is True
+    assert said["/joint_info"]["joints"] and said["/sensor_info"] == {"sensors": []}
+    assert "secret" not in json.dumps(Ws.sent)
+    assert "wifi" not in json.loads(said["/config"]["data"])

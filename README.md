@@ -132,6 +132,7 @@ mpremote connect /dev/ttyUSB0 repl
 | `http_server.py` | config/mode の REST API サーバ |
 | `robot.py` | オーケストレータ（サブシステムの起動停止・モード管理・受信指令の処理） |
 | `server_link.py` | サーバーとの通信（advertise / subscribe・publish・受信フレームの解釈） |
+| `robot_info.py` | 設定 → 関節・走行・距離センサーの共通の情報（`/joint_info`・`/mobile_robot_info`・`/sensor_info`） |
 | `protocol_gen.py` | トピック表とプロトコル番号（smabo-protocol の `gen.py` が生成。手で直さない） |
 | `servo_controller.py` | JointGroup（全サーボ共通。軌道・速さの上限・角度の範囲） |
 | `servo_pca9685.py` | サーボのドライバー: 角度 → PCA9685 のパルス |
@@ -181,9 +182,9 @@ flowchart TB
 
 ## 通信プロトコル
 
-起動時にサーバー（`ws://<server-host>:<port>/esp32`、接続先は `config.json` の `server` で指定）へクライアントとして接続し、JSON送受信します。フォーマットはrosbridgeの v2.0 互換。
+起動時にサーバー（`ws://<server-host>:<port>`、接続先は `config.json` の `server` で指定）へクライアントとして接続し、JSON送受信します。フォーマットはrosbridgeの v2.0 互換。
 
-接続のたびに、送信トピックを **advertise**、受信トピックを **subscribe** してから config スナップショットを送ります。サーバーは、つないだパス（`/esp32`）で、ロボットを動かす機器からの接続だと見分けます。実装は `server_link.py` です。
+接続のたびに、送信トピックを **advertise**、受信トピックを **subscribe** してから、名前・版と、ロボットの情報（関節・走行・距離センサー）、config スナップショットを送ります。サーバーは、ロボットの情報を送ったものをロボットの機器として扱います。実装は `server_link.py` です。
 
 主なトピック:
 
@@ -197,12 +198,13 @@ flowchart TB
 | 送信 | `/joint_states` | 関節角度 |
 | 送信 | `/scan` | LD06 ライダのスキャン（`modes.lidar` 有効時）。smabo-web の表示と、外部の ROS 2 のプログラム（Nav2 など）のセンサ入力 |
 | 送信 | `/range` | 自分で足した距離センサーの値（センサーごと） |
-| 送信 | `/config` | config スナップショット（std_msgs/String の data に JSON。Wi-Fi 設定は除く）。サーバーのオドメトリ同期用（下記参照） |
+| 送信 | `/joint_info`・`/mobile_robot_info`・`/sensor_info` | 関節・走行・距離センサーの情報。設定から作り、つないだときと設定が変わったときに送る（`robot_info.py`） |
+| 送信 | `/config` | config スナップショット（std_msgs/String の data に JSON。Wi-Fi 設定は除く）。smabo-web の設定画面が、変わったことを知るために使う |
 
 ### 設定 REST API
 
 config / mode は ESP32 の HTTP サーバ（既定 `:80`）にあります。smabo-web はサーバーの
-`/devices/esp32/…` を通して読み書きします。LAN の中で開いたページからは、直接呼ぶこともできます。
+`/devices/smabo-esp32/…` を通して読み書きします。LAN の中で開いたページからは、直接呼ぶこともできます。
 ほかのサイトのページから呼ぶと 403 を返します（`origin.py`）。
 ペアリングやパスワードはないので、同じ Wi-Fi の誰でも設定を変えられます。
 
@@ -365,5 +367,5 @@ python -m pytest tests
 
 ## バージョンと互換性
 
-ほかの smabo リポジトリとは、同じ minor 番号（`0.2.x` など）どうしで組み合わせます。プロトコル番号の決まりは
+ほかの smabo リポジトリとは、プロトコル番号が同じものどうしで組み合わせます。版の番号がそろっている必要はありません。決まりは
 [smabo-protocol の README](https://github.com/smabo-smartphone-robot/smabo-protocol#バージョンと互換性) にあります。

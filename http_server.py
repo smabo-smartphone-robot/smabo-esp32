@@ -1,6 +1,6 @@
 """Minimal async HTTP server exposing the config/mode REST API.
 
-smabo-web reaches it through the server's /devices/esp32/... relay, or
+smabo-web reaches it through the server's /devices/smabo-esp32/... relay, or
 directly, when its page was served on the local network (origin.py; pages of
 other sites get 403):
 

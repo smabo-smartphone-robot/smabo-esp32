@@ -1,29 +1,27 @@
 """Messages between the ESP32 and the server (smabo-app, or smabo_hub run on a PC).
 
-The server serves ``ws://<server>:9090/`` and takes a rosbridge v2.0 JSON
-handshake:
+The server serves ``ws://<server>:9090`` and takes rosbridge v2.0 JSON frames:
 
   on connect   advertise the topics below that we publish, subscribe the ones
-               we read, then send the config snapshot.
-  outbound     {"op":"publish","topic":"/esp32<topic>","msg":{...}}
-                 /wheel_vels    {left, right (m/s), dt (s)}  → server integrates /odom
-                 /joint_states  sensor_msgs/JointState
-                 /scan          sensor_msgs/LaserScan
-                 /range         sensor_msgs/Range (sensors.py), header.frame_id = its name
-                 /pong          std_msgs/String (echo of /ping)
-                 /config        std_msgs/String, config JSON minus wifi
-                 /config_url    std_msgs/String, our REST base URL ("http://ip:port"),
-                                on connect and every 5 s, so smabo-web finds the
-                                config API without being told the ESP32's address
-                 /hello         {protocol, client, version}
-                                once per connect (protocol check)
+               we read, then say what we are.
+  outbound     {"op":"publish","topic":"<topic>","msg":{...}}
+                 /hello              {client, version, protocol, http_port}, once
+                                     (http_port: our REST config API)
+                 /joint_info, /mobile_robot_info, /sensor_info
+                                     what the robot is (robot_info.py)
+                 /config             std_msgs/String, our settings minus wifi, for
+                                     smabo-web's settings screen
+                 /wheel_vels         {left, right (m/s), dt (s)}  → server integrates /odom
+                 /joint_states       sensor_msgs/JointState
+                 /scan               sensor_msgs/LaserScan
+                 /range              sensor_msgs/Range (sensors.py), header.frame_id = its name
+                 /pong               std_msgs/String (echo of /ping)
                {"op":"notice","message":"..."}
   inbound      {"op":"publish","topic":"/cmd_vel" | "/joint_trajectory" | "/ping", ...}
-               /server/info  {protocol, server, version, ...}: warn if N differs
+               /server/info  {protocol, server, version, ...}: warn if protocol differs
 
-The ESP32 connects to the server's ``/esp32`` path (protocol_gen.ENDPOINT),
-which tells the server it is a device that moves the robot. The tables come
-from smabo-protocol (protocol_gen.py, generated; do not edit it by hand).
+The tables come from smabo-protocol (protocol_gen.py, generated; do not edit
+it by hand).
 
 Config and mode themselves are set over REST (http_server.py), not here.
 """
@@ -32,10 +30,12 @@ import json
 
 # The topic tables and protocol number are generated from smabo-protocol
 # (protocol_gen.py); this firmware's version is sent with them on /hello.
-from protocol_gen import ADVERTISE, ENDPOINT, PROTOCOL_VERSION, SUBSCRIBE  # noqa: F401
+from protocol_gen import ADVERTISE, PROTOCOL_VERSION, SUBSCRIBE
+from robot_info import robot_info
 
 CLIENT_NAME = "smabo-esp32"
-FIRMWARE_VERSION = "0.2.0"
+FIRMWARE_VERSION = "0.3.0"
+
 
 class ServerLink:
     """Formats outbound frames for, and parses inbound frames from, the server.
@@ -49,11 +49,11 @@ class ServerLink:
     def __init__(self, ws):
         self.ws = ws
 
-    def _send(self, frame):
-        self.ws.broadcast(json.dumps(frame))
+    def _send(self, frame, must=False):
+        self.ws.broadcast(json.dumps(frame), must=must)
 
-    def publish(self, topic, msg):
-        """Publish ``msg`` on ``topic``.
+    def publish(self, topic, msg, must=False):
+        """Publish ``msg`` on ``topic`` (``must``: even when the link is busy).
 
         ``msg`` is a dict, or already-encoded JSON (bytes / memoryview), which
         is copied into the frame as is: /scan uses this to avoid building a
@@ -64,41 +64,32 @@ class ServerLink:
             # latest only: a newer one replaces one still waiting to be sent
             self.ws.broadcast((head.encode(), msg, b"}"), key=topic)
             return
-        self._send({"op": "publish", "topic": topic, "msg": msg})
+        self._send({"op": "publish", "topic": topic, "msg": msg}, must)
 
     def notice(self, message):
         """Send a human-readable notice (shown in smabo-web)."""
         self._send({"op": "notice", "message": message})
 
     def send_config(self, config):
-        """Send the config snapshot that smabo-app needs for odometry.
+        """Say what the robot is, and send the settings for smabo-web.
 
-        Wi-Fi credentials are left out: a program outside the phone (such as
-        smabo-ros) may read this topic too.
+        Wi-Fi credentials are left out: any program may read this topic.
         """
+        for topic, msg in robot_info(config):
+            self.publish(topic, msg, must=True)
         snapshot = {k: v for k, v in config.items() if k != "wifi"}
-        self.publish("/config", {"data": json.dumps(snapshot)})
+        self.publish("/config", {"data": json.dumps(snapshot)}, must=True)
 
-    def send_config_url(self, url):
-        """Tell smabo-web where our REST config API is (``http://ip:port``)."""
-        if url:
-            self.publish("/config_url", {"data": url})
-
-    def handshake(self, config, config_url=None):
-        """Run on every (re)connect: advertise, subscribe, then send the config
-        and the REST URL."""
+    def handshake(self, config):
+        """Run on every (re)connect: advertise, subscribe, say who and what we are."""
         for topic, typ in ADVERTISE:
-            self._send({"op": "advertise", "topic": topic, "type": typ})
+            self._send({"op": "advertise", "topic": topic, "type": typ}, must=True)
         for topic, typ in SUBSCRIBE:
-            self._send({"op": "subscribe", "topic": topic, "type": typ})
-        self.send_config(config)
-        self.send_config_url(config_url)
-        self.send_hello()
-
-    def send_hello(self):
-        """Tell the server which protocol and firmware version we speak."""
+            self._send({"op": "subscribe", "topic": topic, "type": typ}, must=True)
         self.publish("/hello", {
-            "protocol": PROTOCOL_VERSION, "client": CLIENT_NAME, "version": FIRMWARE_VERSION})
+            "client": CLIENT_NAME, "version": FIRMWARE_VERSION, "protocol": PROTOCOL_VERSION,
+            "http_port": (config.get("http") or {}).get("port", 80)}, must=True)
+        self.send_config(config)
 
     def check_server_info(self, msg):
         """``/server/info`` → warning text when the server's protocol differs, else ``None``."""

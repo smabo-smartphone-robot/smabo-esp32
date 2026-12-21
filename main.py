@@ -17,7 +17,6 @@ except ImportError:
 from config import Config
 from servo_bank import ServoBank
 from ws_client import WSClient
-from protocol_gen import ENDPOINT
 from http_server import ConfigHTTPServer
 from robot import Robot
 import wifi_manager
@@ -38,16 +37,13 @@ async def amain():
         return robot_ref["robot"].on_message(text)
 
     def on_connect():
-        # advertise outbound + subscribe inbound topics, then push config for
-        # server odometry. (config itself is set over REST.)
+        # advertise outbound + subscribe inbound topics, then say what the
+        # robot is. (config itself is set over REST.)
         return robot_ref["robot"].on_server_connect()
 
-    # The path is our role: the server treats this connection as a device
-    # that moves the robot.
     ws = WSClient(
         host=cfg.get("server.host"),
         port=cfg.get("server.port"),
-        path=ENDPOINT,
         on_message=on_message,
         on_connect=on_connect,
     )
@@ -60,7 +56,6 @@ async def amain():
     asyncio.create_task(ws.run())
     asyncio.create_task(ConfigHTTPServer(robot, cfg.get("http.port")).run())
     robot.start()
-    asyncio.create_task(robot.announce_config_url_task())
 
     asyncio.create_task(cfg.autosave_task())
     asyncio.create_task(wifi_manager.keepalive_task(cfg, sta))
