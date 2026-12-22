@@ -21,39 +21,10 @@ bypassing the trajectory queue entirely.
 
 import math
 
-try:
-    import uasyncio as asyncio
-except ImportError:
-    import asyncio
-
-try:
-    import time
-    _ticks_ms = time.ticks_ms
-    _ticks_diff = time.ticks_diff
-except AttributeError:
-    import time
-    _ticks_ms = lambda: int(time.time() * 1000)
-    _ticks_diff = lambda a, b: a - b
+from compat import asyncio, ticks_ms as _ticks_ms, ticks_diff as _ticks_diff, clamp as _clamp
 
 
-def _clamp(v, lo, hi):
-    """Clamp a value to an inclusive range.
 
-    Parameters
-    ----------
-    v : float
-        Value to clamp.
-    lo : float
-        Lower bound.
-    hi : float
-        Upper bound.
-
-    Returns
-    -------
-    float
-        ``v`` constrained to ``[lo, hi]``.
-    """
-    return lo if v < lo else hi if v > hi else v
 
 
 class JointGroup:

@@ -8,19 +8,10 @@ that it survives a reboot.
 
 import json
 
-try:
-    import uasyncio as asyncio
-except ImportError:  # CPython fallback for off-target testing
-    import asyncio
+import board
 
-try:
-    import time
-    _ticks_ms = time.ticks_ms
-    _ticks_diff = time.ticks_diff
-except AttributeError:  # CPython
-    import time
-    _ticks_ms = lambda: int(time.time() * 1000)
-    _ticks_diff = lambda a, b: a - b
+from compat import asyncio, ticks_ms as _ticks_ms, ticks_diff as _ticks_diff
+
 
 _PATH = "config.json"
 _DEBOUNCE_MS = 2000  # delay before a changed config is flushed to flash
@@ -77,24 +68,23 @@ DEFAULTS = {
     "wifi": {
         "ssid": "your-ssid",
         "password": "your-password",
-        "hostname": "esp32-robot",
+        "hostname": "smabo-mcu",
     },
     # Wi-Fi setup over Bluetooth (improv.py): advertised only while Wi-Fi is
-    # down at boot. name defaults to "smabo-" + wifi.hostname.
+    # down at boot. name defaults to wifi.hostname, with "smabo-" in front unless it has it.
     "improv": {
         "enabled": True,
         "name": "",
     },
-    # The server to connect to: smabo-app (or smabo_hub run on a PC).
+    # The server to connect to: smabo-app (or smabo_server run on a PC).
     "server": {
         "host": "192.168.1.100",
         "port": 9090,
     },
     # REST API (http_server.py)
     "http": {"port": 80},
-    # Classic ESP32 DevKitC: adjacent pads 18/5 on the right header (the
-    # 23/22/21/19 run next to it is taken by the wheel encoders).
-    "i2c": {"sda": 18, "scl": 5, "freq": 400000},
+    # The default pins are the board's (board.py).
+    "i2c": dict(board.I2C),
     "pca9685": {"address": 0x40, "freq": 50},
 
     # Which subsystems are active. Multiple may run at once, EXCEPT
@@ -159,19 +149,9 @@ DEFAULTS = {
 
     "dc": {
         "driver": "tb6612",        # motor_<driver>.py; it reads "pins" and "pwm_freq"
-        # Default targets the classic (non-S3) ESP32 DevKit. These 7 pads sit
-        # in one contiguous run on the left header, so a ribbon of still-joined
-        # jumper wires plugs straight across the TB6612FNG control header in the
-        # breakout's physical order:
-        #   GPIO 32=PWMA, 33=AIN2, 25=AIN1, 26=STBY, 27=BIN1, 14=BIN2, 12=PWMB
-        # Input-only pins (34/35/36/39) are avoided since motor outputs need
-        # drive capability. For ESP32-S3 boards apply a config.json from
-        # configs/ instead.
-        "pins": {
-            "pwma": 32, "ain2": 33, "ain1": 25,
-            "stby": 26,
-            "bin1": 27, "bin2": 14, "pwmb": 12,
-        },
+        "drive": "diff",           # drive_<name>.py: how the base moves (only diff: a left and a right wheel)
+        # The default pins are the board's (board.py).
+        "pins": dict(board.DC_PINS),
         "pwm_freq": 1000,
         "max_linear": 0.30,        # m/s mapped to full duty
         "max_angular": 1.50,       # rad/s mapped to full duty
@@ -201,11 +181,9 @@ DEFAULTS = {
 
     "encoder": {
         "driver": "irq",           # encoder_<driver>.py; it reads "left" and "right"
-        # Classic ESP32 DevKitC: the four GPIOs next to TX/RX on the right
-        # header (23, 22, 21, 19), so one ribbon of jumper wires reaches both
-        # encoders. For ESP32-S3 apply a config.json from configs/ instead.
-        "left": {"a": 19, "b": 21},
-        "right": {"a": 22, "b": 23},
+        # The default pins are the board's (board.py).
+        "left": dict(board.ENCODER["left"]),
+        "right": dict(board.ENCODER["right"]),
         "cpr": 1440,               # encoder counts per *wheel* revolution
         "publish_rate": 20.0,      # Hz for /odom
         "odom_frame": "odom",
@@ -226,15 +204,13 @@ DEFAULTS = {
     # (lidar TX → MCU RX). Parsed into sensor_msgs/LaserScan and published as
     # /scan (smabo-web shows it; a ROS 2 program outside the phone, such as
     # smabo-ros, can use it for Nav2). Changing the UART pin hot-reloads the
-    # subsystem (no reboot). Defaults target the classic ESP32 DevKitC: the
-    # adjacent free pads 4/0 on the right header. "tx" is never wired (the LD06
-    # only transmits) but is set so the UART does not grab its default TX pin.
+    # subsystem (no reboot). The default UART and pins are the board's (board.py).
     # -----------------------------------------------------------------------
     "lidar": {
         "driver": "ld06",          # lidar_<driver>.py
-        "uart": 2,
-        "rx": 4,
-        "tx": 0,
+        "uart": board.LIDAR_UART["uart"],
+        "rx": board.LIDAR_UART["rx"],
+        "tx": board.LIDAR_UART["tx"],
         "baud": 230400,
         "frame_id": "laser",       # matches smabo_description's lidar frame
         "bins": 360,               # /scan ranges length (1 bin ≈ 1°)

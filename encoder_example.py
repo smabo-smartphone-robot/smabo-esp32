@@ -1,7 +1,7 @@
 """Template for a wheel encoder driver of your own (see drivers.py).
 
 Copy this file to ``encoder_<driver>.py`` (e.g. ``encoder_mine.py``), write the
-two parts marked below, send it to the ESP32 and name it in ``config.json``:
+two parts marked below, send it to the microcontroller and name it in ``config.json``:
 
     "encoder": {"driver": "mine", "cpr": 360,
                 "left": {"pulse": 19, "dir": 21}, "right": {"pulse": 22, "dir": 23}}

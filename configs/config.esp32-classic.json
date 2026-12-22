@@ -2,7 +2,7 @@
     "wifi": {
         "ssid": "YOUR-SSID",
         "password": "YOUR-PASSWORD",
-        "hostname": "smabo-esp32"
+        "hostname": "smabo-mcu"
     },
     "server": { "host": "smabo-app.local", "port": 9090 },
     "i2c": { "scl": 5, "sda": 18, "freq": 400000 },

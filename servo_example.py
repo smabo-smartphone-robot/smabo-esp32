@@ -1,7 +1,7 @@
 """Template for a servo driver of your own (see drivers.py).
 
 Copy this file to ``servo_<driver>.py`` (e.g. ``servo_mine.py``), write the two
-parts marked below, send it to the ESP32 and name it in ``config.json``, for all
+parts marked below, send it to the microcontroller and name it in ``config.json``, for all
 joints or for some of them (kinds of servos can be mixed):
 
     "servos": {"driver": "mine"}

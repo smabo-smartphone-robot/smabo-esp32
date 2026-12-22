@@ -4,91 +4,18 @@ Talking to the server (topics, handshake, frame format) lives in server_link.py;
 config / mode arrive over REST (http_server.py) and are applied here.
 """
 
-try:
-    import uasyncio as asyncio
-except ImportError:
-    import asyncio
+from compat import asyncio, ticks_ms as _ticks_ms
 
-try:
-    import time
-    _ticks_ms = time.ticks_ms
-except AttributeError:
-    import time
-    _ticks_ms = lambda: int(time.time() * 1000)
 
 from servo_controller import JointGroup
 from random_motion import RandomMotion
-from dc_motors import DiffDrive
+from dc_motors import WheelDrive
 from wheel_publisher import WheelPublisher
 import drivers
 import sensors
 from server_link import ServerLink
-
-def _reboot_reasons(config_dict, current=None):
-    """Find config keys in a patch that require a full hardware reboot.
-
-    Parameters
-    ----------
-    config_dict : dict
-        A ``set_config`` patch (nested overrides).
-    current : dict, optional
-        The settings now: a driver named again as it is needs no reboot.
-
-    Returns
-    -------
-    list of str
-        Dot-paths needing a reboot (e.g. ``"dc.pins"``); empty if none.
-    """
-    reasons = []
-    for key in ("i2c", "pca9685", "wifi"):
-        if key in config_dict:
-            reasons.append(key)
-    dc = config_dict.get("dc")
-    if isinstance(dc, dict) and "pins" in dc:
-        reasons.append("dc.pins")
-    enc = config_dict.get("encoder")
-    if isinstance(enc, dict):
-        for side in ("left", "right"):
-            if side in enc:
-                reasons.append("encoder.%s" % side)
-    current = current or {}
-    for key in ("dc", "encoder", "servos"):
-        if _changes_driver(config_dict.get(key), current.get(key) or {}):
-            reasons.append("%s.driver" % key)
-    new = config_dict.get("servos")
-    new = new.get("joints") if isinstance(new, dict) else None
-    if isinstance(new, dict):
-        old = (current.get("servos") or {}).get("joints") or {}
-        if any(_changes_driver(s, old.get(n) or {}) for n, s in new.items()):
-            reasons.append("servos.joints.driver")
-    return reasons
-
-
-def _changes_driver(patch, current):
-    return (isinstance(patch, dict) and "driver" in patch
-            and patch["driver"] != current.get("driver"))
-
-
-
-WIFI_PASSWORD_MASK = "****"
-
-
-def drop_masked_wifi_password(patch):
-    """Return ``patch`` without a ``wifi.password`` equal to the mask.
-
-    ``GET /config`` shows the password as ``"****"``; a client that sends the
-    settings back unchanged must not overwrite the real password with it.
-    """
-    wifi = patch.get("wifi")
-    if isinstance(wifi, dict) and wifi.get("password") == WIFI_PASSWORD_MASK:
-        wifi = dict(wifi)
-        del wifi["password"]
-        patch = dict(patch)
-        if wifi:
-            patch["wifi"] = wifi
-        else:
-            del patch["wifi"]
-    return patch
+from tasks import TaskSet
+from config_rules import WIFI_PASSWORD_MASK, reboot_reasons, drop_masked_wifi_password
 
 class Robot:
     """Top-level orchestrator: owns subsystems, tasks, and message dispatch."""
@@ -113,14 +40,14 @@ class Robot:
 
         self.servo_group   = None   # JointGroup for all servos
         self.random_motion = None   # RandomMotion instance
-        self.drive         = None   # DiffDrive
+        self.drive         = None   # WheelDrive
         self.encoders      = None
         self.wheel_pub     = None
         self.lidar         = None   # Ld06 → /scan
         self.sensors       = []     # the user's distance sensors → /range
         self._drive_mode   = None   # "encoder" | "dc" | None: what apply_modes last started
 
-        self._tasks = {}
+        self._tasks = TaskSet()
         self._problems = {}         # part -> why it does not work (told on every connect)
         if servos is not None:
             servos.on_problem = lambda name, e: self._problem("servo " + name, e)
@@ -262,61 +189,6 @@ class Robot:
         self.sync_config_to_server()
 
     # ------------------------------------------------------------------ #
-    # task lifecycle
-    # ------------------------------------------------------------------ #
-    def _spawn(self, name, coro):
-        """Start a coroutine as a named task, ignoring duplicates.
-
-        Parameters
-        ----------
-        name : str
-            Unique task name; if already present, ``coro`` is not started.
-        coro : coroutine
-            The coroutine to schedule.
-
-        Returns
-        -------
-        None
-        """
-        if name in self._tasks:
-            return
-        self._tasks[name] = asyncio.create_task(coro)
-
-    def _kill(self, name):
-        """Cancel and forget the named task if it exists.
-
-        Parameters
-        ----------
-        name : str
-            The task name to cancel.
-
-        Returns
-        -------
-        None
-        """
-        t = self._tasks.pop(name, None)
-        if t is not None:
-            try:
-                t.cancel()
-            except Exception:
-                pass
-
-    def _kill_prefix(self, prefix):
-        """Cancel every task whose name starts with a prefix.
-
-        Parameters
-        ----------
-        prefix : str
-            The task-name prefix to match (e.g. ``"random_"``).
-
-        Returns
-        -------
-        None
-        """
-        for name in [k for k in self._tasks if k.startswith(prefix)]:
-            self._kill(name)
-
-    # ------------------------------------------------------------------ #
     # servo subsystem (all joints: head, hands, arm, …)
     # ------------------------------------------------------------------ #
     def _teardown_servos(self):
@@ -326,10 +198,10 @@ class Robot:
         -------
         None
         """
-        self._kill("servo_follower")
-        self._kill("servo_persist")
-        self._kill("joint_states")
-        self._kill_prefix("random_")   # one task per group: random_<name>
+        self._tasks.kill("servo_follower")
+        self._tasks.kill("servo_persist")
+        self._tasks.kill("joint_states")
+        self._tasks.kill_prefix("random_")   # one task per group: random_<name>
         self.servo_group   = None
         self.random_motion = None
 
@@ -356,14 +228,14 @@ class Robot:
             if self.servo_group is None:
                 self.servo_group   = JointGroup(self.servos, joints)
                 self.random_motion = RandomMotion(self.servo_group, self.cfg)
-            self._spawn("servo_follower", self.servo_group.run())
-            self._spawn("servo_persist",  self._persist_angles_task())
+            self._tasks.spawn("servo_follower", self.servo_group.run())
+            self._tasks.spawn("servo_persist",  self._persist_angles_task())
             # one independent task per random group
             for g in (self.cfg.get("servos.random_groups") or []):
                 gname = g.get("name", "")
-                self._spawn("random_%s" % gname,
+                self._tasks.spawn("random_%s" % gname,
                             self.random_motion.run_group(gname))
-            self._spawn("joint_states", self._joint_states_task())
+            self._tasks.spawn("joint_states", self._joint_states_task())
         else:
             self._teardown_servos()
 
@@ -377,8 +249,8 @@ class Robot:
         -------
         None
         """
-        self._kill("drive_wd")
-        self._kill("odom")
+        self._tasks.kill("drive_wd")
+        self._tasks.kill("odom")
         if self.drive is not None:
             self.drive.stop()
         self.drive    = None
@@ -388,7 +260,7 @@ class Robot:
     def enable_drive(self, with_encoder):
         """Start the differential drive, optionally with wheel feedback.
 
-        Creates the DiffDrive (and, if requested, the encoders/wheel publisher)
+        Creates the WheelDrive (and, if requested, the encoders/wheel publisher)
         on first use and spawns the watchdog (and wheel_vel publisher) tasks.
 
         Parameters
@@ -404,7 +276,7 @@ class Robot:
         part = "motor driver"
         try:
             if self.drive is None:
-                self.drive = DiffDrive(self.cfg)
+                self.drive = WheelDrive(self.cfg)
                 self.drive.on_problem = lambda e: self._problem("motor driver", e)
             self._problems.pop(part, None)
             part = "encoder driver"
@@ -419,12 +291,12 @@ class Robot:
             return False
         # encoder_drive regulates wheel speed from the encoders; dc_drive is open loop
         self.drive.set_closed_loop(with_encoder)
-        self._spawn("drive_wd", self.drive.watchdog_task())
+        self._tasks.spawn("drive_wd", self.drive.watchdog_task())
         if with_encoder:
             if self.wheel_pub is None:
                 self.wheel_pub = WheelPublisher(self.cfg, self.encoders[0], self.encoders[1],
                                                 self.drive.update_speed, self._encoders_read)
-            self._spawn("odom", self.wheel_pub.run(self.publish))
+            self._tasks.spawn("odom", self.wheel_pub.run(self.publish))
         return True
 
     def _encoders_read(self, error):
@@ -434,14 +306,14 @@ class Robot:
         self._problem("encoder driver", error)
 
     def disable_drive(self):
-        """Stop drive tasks and motors but keep the DiffDrive object for reuse.
+        """Stop drive tasks and motors but keep the WheelDrive object for reuse.
 
         Returns
         -------
         None
         """
-        self._kill("drive_wd")
-        self._kill("odom")
+        self._tasks.kill("drive_wd")
+        self._tasks.kill("odom")
         if self.drive is not None:
             self.drive.stop()
 
@@ -450,7 +322,7 @@ class Robot:
     # ------------------------------------------------------------------ #
     def _teardown_lidar(self):
         """Cancel the scan task and release the LD06 UART."""
-        self._kill("scan")
+        self._tasks.kill("scan")
         self._drop_lidar()
 
     def _drop_lidar(self):
@@ -497,7 +369,7 @@ class Robot:
         if on:
             if self.lidar is None:
                 self._open_lidar()
-            self._spawn("scan", self._lidar_task())
+            self._tasks.spawn("scan", self._lidar_task())
         else:
             self._teardown_lidar()
 
@@ -506,12 +378,12 @@ class Robot:
     # ------------------------------------------------------------------ #
     def restart_sensors(self):
         """(Re)start the distance sensors named in the settings."""
-        self._kill_prefix("range_")
+        self._tasks.kill_prefix("range_")
         for s in self.sensors:
             s.deinit()
         self.sensors = sensors.from_config(self.cfg.get("sensors"))
         for s in self.sensors:
-            self._spawn("range_" + s.name, s.run(self.publish, self._notice))
+            self._tasks.spawn("range_" + s.name, s.run(self.publish, self._notice))
 
     # ------------------------------------------------------------------ #
     # mode management
@@ -742,7 +614,7 @@ class Robot:
             if isinstance(joints_patch, dict):
                 self.servo_group.inject_current_for_disable(joints_patch)
 
-        reasons = _reboot_reasons(config_dict, self.cfg.data)
+        reasons = reboot_reasons(config_dict, self.cfg.data)
 
         self.cfg.update(config_dict)
         self.cfg.save_now()  # flush immediately; debounce only applies to angle persist
@@ -792,7 +664,7 @@ class Robot:
 
         elif topic == "/ping":
             # Application-level echo so smabo-web can measure end-to-end WS
-            # reachability (web → server → ESP32 → server → web). Mirror the
+            # reachability (web → server → smabo-mcu → server → web). Mirror the
             # payload back on /pong unchanged.
             # std_msgs/String shape: {"data": "<token>"} (an opaque token the
             # web side matches to compute the round-trip time).

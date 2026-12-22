@@ -1,8 +1,8 @@
 """Wi-Fi setup over Bluetooth LE (the Improv Wi-Fi protocol).
 
-When the ESP32 cannot join Wi-Fi at boot (new robot, moved house, typo in the
+When the microcontroller cannot join Wi-Fi at boot (new robot, moved house, typo in the
 password) it advertises the Improv service. smabo-web (Chrome / Edge, Web
-Bluetooth) or any Improv client then sends the SSID and password; the ESP32
+Bluetooth) or any Improv client then sends the SSID and password; the microcontroller
 tries them, saves them on success and answers with its config URL.
 
 Protocol: https://www.improv-wifi.com/ble/
@@ -15,10 +15,7 @@ The packet helpers at the top are plain Python (tested on the host); the BLE
 part needs MicroPython's ``bluetooth`` module.
 """
 
-try:
-    import uasyncio as asyncio
-except ImportError:
-    import asyncio
+from compat import asyncio
 
 # ── protocol constants ─────────────────────────────────────────────────────
 _BASE = "00467768-6228-2272-4663-2774782680%s"
@@ -280,12 +277,17 @@ class ImprovBle:
         print("Improv: stopped")
 
 
+def ble_name(hostname):
+    """The name advertised over Bluetooth: the hostname, with "smabo-" in front unless it has it."""
+    return hostname if hostname.startswith("smabo-") else "smabo-" + hostname
+
+
 def start(cfg, sta):
     """Start Improv as a background task when Wi-Fi is down; returns the task or None."""
     if sta.isconnected() or not cfg.get("improv.enabled"):
         return None
     try:
-        improv = ImprovBle(cfg, sta, cfg.get("improv.name") or "smabo-" + cfg.get("wifi.hostname"))
+        improv = ImprovBle(cfg, sta, cfg.get("improv.name") or ble_name(cfg.get("wifi.hostname")))
     except Exception as e:  # no bluetooth module, BLE busy, out of memory
         print("Improv: unavailable", e)
         return None

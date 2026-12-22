@@ -23,10 +23,7 @@ each group maps to its own asyncio task.
 
 import random
 
-try:
-    import uasyncio as asyncio
-except ImportError:
-    import asyncio
+from compat import asyncio
 
 
 class RandomMotion:

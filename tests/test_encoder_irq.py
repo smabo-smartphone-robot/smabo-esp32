@@ -35,7 +35,9 @@ FORWARD = [(0, 1), (0, 0), (1, 0), (1, 1)]   # from 11: one full cycle, 4 steps
 
 def test_counts_four_steps_per_cycle_forward_and_back():
     enc = Encoder({"a": 41, "b": 42})
-    enc._a.value(1); enc._b.value(1); enc._prev = 3
+    enc._a.value(1)
+    enc._b.value(1)
+    enc._prev = 3
     _turn(enc, FORWARD * 2)
     assert enc.read_and_reset() == 8
     _turn(enc, list(reversed(FORWARD[:-1])) + [(1, 1)])
@@ -44,7 +46,9 @@ def test_counts_four_steps_per_cycle_forward_and_back():
 
 def test_ignores_bounces_and_impossible_jumps():
     enc = Encoder({"a": 41, "b": 42})
-    enc._a.value(1); enc._b.value(1); enc._prev = 3
+    enc._a.value(1)
+    enc._b.value(1)
+    enc._prev = 3
     _turn(enc, [(1, 1), (0, 0), (1, 1)])     # no change, then both channels at once
     assert enc.read_and_reset() == 0
 
@@ -52,6 +56,8 @@ def test_ignores_bounces_and_impossible_jumps():
 def test_one_dead_channel_counts_nothing():
     # B stuck low (a broken or unpowered channel): A alone gives +1 / -1 in turn
     enc = Encoder({"a": 41, "b": 42})
-    enc._a.value(0); enc._b.value(0); enc._prev = 0
+    enc._a.value(0)
+    enc._b.value(0)
+    enc._prev = 0
     _turn(enc, [(1, 0), (0, 0)] * 10)
     assert enc.read_and_reset() == 0

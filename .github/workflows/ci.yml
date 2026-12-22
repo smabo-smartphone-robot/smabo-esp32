@@ -14,7 +14,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install pytest
+      - run: pip install pytest ruff==0.17.8
+      - name: Lint (ruff)
+        run: ruff check .
       - name: Host tests (machine is faked in tests/conftest.py)
         run: python -m pytest -q tests
       - name: Every module compiles
