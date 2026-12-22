@@ -6,11 +6,11 @@ import pytest
 
 import dc_motors
 from conftest import defaults_at
-from dc_motors import DiffDrive, _with_min_duty
+from dc_motors import WheelDrive, _with_min_duty
 
 
 class Cfg:
-    """Just enough of config.Config for DiffDrive."""
+    """Just enough of config.Config for WheelDrive."""
 
     def __init__(self, **dc):
         self.dc = {
@@ -34,7 +34,7 @@ def wheel(motor):
 
 @pytest.fixture
 def drive():
-    return DiffDrive(Cfg())
+    return WheelDrive(Cfg())
 
 
 def test_forward_drives_both_wheels_equally(drive):
@@ -57,7 +57,7 @@ def test_commands_beyond_the_limits_clamp_to_full_duty(drive):
 
 
 def test_inverted_motor_flips_direction():
-    d = DiffDrive(Cfg(invert_left=True))
+    d = WheelDrive(Cfg(invert_left=True))
     d.set_cmd_vel(0.2, 0.0)
     assert wheel(d.left) == -wheel(d.right) < 0
 
@@ -78,7 +78,7 @@ def test_stop_brakes_both_wheels_by_default(drive):
 
 
 def test_stop_coasts_when_brake_is_off():
-    d = DiffDrive(Cfg(brake=False))
+    d = WheelDrive(Cfg(brake=False))
     d.set_cmd_vel(0.3, 0.5)
     d.stop()
     for m in (d.left, d.right):
@@ -94,7 +94,7 @@ def test_zero_command_brakes(drive):
 def test_kick_start_from_rest_then_commanded_duty(monkeypatch):
     now = [1000]
     monkeypatch.setattr(dc_motors, "_ticks_ms", lambda: now[0])
-    d = DiffDrive(Cfg(start_duty=0.5, kick_ms=150))
+    d = WheelDrive(Cfg(start_duty=0.5, kick_ms=150))
     slow = 0.05                                   # well under the kick duty
     norm = 0.3 + 1.5 * 0.13 / 2
     d.set_cmd_vel(slow, 0.0)
@@ -117,7 +117,7 @@ def test_kick_start_from_rest_then_commanded_duty(monkeypatch):
 
 def test_fast_commands_are_not_lowered_by_the_kick(monkeypatch):
     monkeypatch.setattr(dc_motors, "_ticks_ms", lambda: 0)
-    d = DiffDrive(Cfg(start_duty=0.3, kick_ms=150))
+    d = WheelDrive(Cfg(start_duty=0.3, kick_ms=150))
     d.set_cmd_vel(0.3, 0.0)
     norm = 0.3 + 1.5 * 0.13 / 2
     assert wheel(d.left) == int(0.3 / norm * 1023)
@@ -157,7 +157,7 @@ def test_watchdog_keeps_driving_within_the_timeout(drive, monkeypatch):
 
 @pytest.fixture
 def pi():
-    d = DiffDrive(Cfg(min_duty=0.7))       # the open-loop floor must not apply
+    d = WheelDrive(Cfg(min_duty=0.7))       # the open-loop floor must not apply
     d.set_closed_loop(True)
     return d
 
@@ -183,7 +183,7 @@ def test_slow_wheel_gets_more_duty_and_fast_wheel_less(pi):
 
 
 def test_integrator_is_clamped_so_a_dead_encoder_cannot_run_away():
-    d = DiffDrive(Cfg(speed_i_max=0.3))
+    d = WheelDrive(Cfg(speed_i_max=0.3))
     d.set_closed_loop(True)
     d.set_cmd_vel(0.05, 0.0)
     for _ in range(200):
@@ -215,14 +215,14 @@ def test_zero_command_brakes_with_speed_control(pi):
 
 
 def test_speed_control_off_falls_back_to_open_loop():
-    d = DiffDrive(Cfg(speed_control=False, min_duty=0.7))
+    d = WheelDrive(Cfg(speed_control=False, min_duty=0.7))
     d.set_closed_loop(True)
     d.set_cmd_vel(0.0, 0.6)
     assert duty(d.right) == pytest.approx(0.7, abs=2e-3)
 
 
 def test_open_loop_without_encoders_ignores_feedback():
-    d = DiffDrive(Cfg())
+    d = WheelDrive(Cfg())
     d.set_cmd_vel(0.1, 0.0)
     before = wheel(d.left)
     d.update_speed(0.0, 0.0, 0.05)
@@ -284,7 +284,7 @@ def test_on_target_wheel_keeps_the_feed_forward_duty(pi):
 
 
 def test_trim_slows_the_left_wheel_and_speeds_up_the_right_open_loop():
-    drive = DiffDrive(Cfg(trim=0.05))
+    drive = WheelDrive(Cfg(trim=0.05))
     drive.set_cmd_vel(0.2, 0.0)
     norm = 0.3 + 1.5 * 0.13 / 2
     assert wheel(drive.left) == int(0.2 * 0.95 / norm * 1023)

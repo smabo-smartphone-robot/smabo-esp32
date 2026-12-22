@@ -11,7 +11,8 @@ import pytest
 
 import drivers
 from config import Config
-from robot import Robot, _reboot_reasons
+from robot import Robot
+from config_rules import reboot_reasons as _reboot_reasons
 from servo_bank import ServoBank
 
 

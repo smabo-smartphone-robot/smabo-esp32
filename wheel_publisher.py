@@ -7,19 +7,8 @@ Pose integration (/odom) is done by the server (smabo-app).
 
 import math
 
-try:
-    import uasyncio as asyncio
-except ImportError:
-    import asyncio
+from compat import asyncio, ticks_ms as _ticks_ms, ticks_diff as _ticks_diff
 
-try:
-    import time
-    _ticks_ms   = time.ticks_ms
-    _ticks_diff = time.ticks_diff
-except AttributeError:
-    import time
-    _ticks_ms   = lambda: int(time.time() * 1000)
-    _ticks_diff = lambda a, b: a - b
 
 
 def trimmed(v_l, v_r, trim):

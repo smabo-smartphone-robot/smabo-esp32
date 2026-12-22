@@ -1,7 +1,7 @@
 """Template for a lidar driver of your own (see drivers.py).
 
 Copy this file to ``lidar_<driver>.py`` (e.g. ``lidar_mine.py``), write the two
-parts marked below, send it to the ESP32 and name it in ``config.json``:
+parts marked below, send it to the microcontroller and name it in ``config.json``:
 
     "lidar": {"driver": "mine"}
 

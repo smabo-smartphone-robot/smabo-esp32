@@ -1,4 +1,4 @@
-"""Messages between the ESP32 and the server (smabo-app, or smabo_hub run on a PC).
+"""Messages between smabo-mcu and the server (smabo-app, or smabo_server run on a PC).
 
 The server serves ``ws://<server>:9090`` and takes rosbridge v2.0 JSON frames:
 
@@ -33,7 +33,7 @@ import json
 from protocol_gen import ADVERTISE, PROTOCOL_VERSION, SUBSCRIBE
 from robot_info import robot_info
 
-CLIENT_NAME = "smabo-esp32"
+CLIENT_NAME = "smabo-mcu"
 FIRMWARE_VERSION = "0.3.0"
 
 
@@ -57,7 +57,7 @@ class ServerLink:
 
         ``msg`` is a dict, or already-encoded JSON (bytes / memoryview), which
         is copied into the frame as is: /scan uses this to avoid building a
-        large dict and string on the ESP32's small heap.
+        large dict and string on the microcontroller's small heap.
         """
         if isinstance(msg, (bytes, bytearray, memoryview)):
             head = '{"op":"publish","topic":"%s","msg":' % topic
@@ -97,7 +97,7 @@ class ServerLink:
         protocol = info.get("protocol")
         if protocol is None or protocol == PROTOCOL_VERSION:
             return None
-        return ("protocol mismatch: server %s %s speaks %s, smabo-esp32 %s speaks %s"
+        return ("protocol mismatch: server %s %s speaks %s, smabo-mcu %s speaks %s"
                 % (info.get("server"), info.get("version"), protocol,
                    FIRMWARE_VERSION, PROTOCOL_VERSION))
 

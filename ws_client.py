@@ -20,13 +20,10 @@ import binascii
 import os
 import socket
 
-try:
-    import uasyncio as asyncio
-except ImportError:
-    import asyncio
+from compat import asyncio
 
 # bytes allowed to wait for the socket; newer frames are dropped beyond this
-# (about two /scan frames: the ESP32 has little RAM to spare)
+# (about two /scan frames: the microcontroller has little RAM to spare)
 _MAX_QUEUED = 6144
 
 # a socket that takes longer than this to accept a frame is treated as dead

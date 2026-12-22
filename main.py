@@ -9,10 +9,7 @@ Boot order:
   6. run the asyncio event loop forever
 """
 
-try:
-    import uasyncio as asyncio
-except ImportError:
-    import asyncio
+from compat import asyncio
 
 from config import Config
 from servo_bank import ServoBank

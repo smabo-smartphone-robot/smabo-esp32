@@ -1,0 +1,40 @@
+"""The kinematics (drive_diff.py) and how the drive and the settings use it."""
+
+import config_rules
+import drivers
+from config import Config
+
+
+def _diff(cfg=None):
+    return drivers.load("drive", "diff")(cfg or Config())
+
+
+def test_diff_is_a_left_and_a_right_wheel():
+    assert _diff().WHEELS == ("left", "right")
+
+
+def test_wheels_and_body_turn_into_each_other():
+    k = _diff()
+    vx, wz = k.body(k.wheels(0.12, 0.8))
+    assert abs(vx - 0.12) < 1e-9 and abs(wz - 0.8) < 1e-9
+
+
+def test_full_speed_is_the_fastest_wheel_at_both_limits():
+    cfg = Config()
+    k = _diff(cfg)
+    assert abs(k.full_speed() - max(abs(v) for v in k.wheels(cfg.get("dc.max_linear"),
+                                                              cfg.get("dc.max_angular")))) < 1e-9
+
+
+def test_a_drive_name_must_be_a_plain_name():
+    for bad in ("../x", "diff.py", "", None):
+        try:
+            drivers.load("drive", bad)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+
+
+def test_changing_the_drive_needs_a_reboot():
+    assert "dc.drive" in config_rules.reboot_reasons({"dc": {"drive": "mine"}}, {"dc": {"drive": "diff"}})
+    assert "dc.drive" not in config_rules.reboot_reasons({"dc": {"drive": "diff"}}, {"dc": {"drive": "diff"}})

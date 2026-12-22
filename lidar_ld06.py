@@ -31,7 +31,7 @@ its own CRC / checksum) and prints which one it found:
   8-9    CS       XOR of the 16-bit words of the packet
   10-    LSN x (intensity uint8, distance uint16: mm = raw >> 2)
 
-The ESP32 has little RAM, so the hot path allocates nothing: bytes are read
+the microcontroller has little RAM, so the hot path allocates nothing: bytes are read
 into one fixed buffer and parsed in place with integer maths, ranges are kept
 in mm in an ``array('H')``, and each /scan is written as JSON text into a
 reused buffer that is handed to ``publish`` as bytes (server_link sends it
@@ -41,22 +41,7 @@ as the message body without re-encoding it).
 import gc
 from array import array
 
-try:
-    import uasyncio as asyncio
-except ImportError:
-    import asyncio
-
-try:
-    import time
-    _ticks_ms = time.ticks_ms
-except AttributeError:
-    import time
-    _ticks_ms = lambda: int(time.time() * 1000)
-
-try:
-    _ticks_diff = time.ticks_diff
-except AttributeError:
-    _ticks_diff = lambda a, b: a - b
+from compat import asyncio, ticks_ms as _ticks_ms, ticks_diff as _ticks_diff
 
 _HEADER = 0x54
 _VERLEN = 0x2C

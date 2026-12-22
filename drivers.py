@@ -8,13 +8,17 @@ Each kind of part has one file per driver, ``<kind>_<name>.py``, with one class:
   encoder   Encoder   encoder.driver           (irq)           encoder_example.py
   lidar     Lidar     lidar.driver             (ld06)          lidar_example.py
   sensor    Sensor    sensors.<name>.driver                    sensor_example.py
+  drive     Kinematics dc.drive                (diff)          drive_diff.py
+
+``drive`` is how the base moves (its kinematics), not a chip: only ``diff``
+(a left and a right wheel) is supported now.
 
 A part of your own needs a copy of the template and its name in the settings;
 no file of smabo changes.
 """
 
 _CLASS = {"motor": "Motors", "servo": "Servos", "encoder": "Encoder",
-          "lidar": "Lidar", "sensor": "Sensor"}
+          "lidar": "Lidar", "sensor": "Sensor", "drive": "Kinematics"}
 
 
 def load(kind, name):

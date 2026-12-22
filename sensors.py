@@ -13,17 +13,8 @@ the others or the robot: smabo-web gets a notice, nothing is published for it
 again.
 """
 
-try:
-    import uasyncio as asyncio
-except ImportError:
-    import asyncio
+from compat import asyncio, ticks_ms as _ticks_ms
 
-try:
-    import time
-    _ticks_ms = time.ticks_ms
-except AttributeError:
-    import time
-    _ticks_ms = lambda: int(time.time() * 1000)
 
 import drivers
 

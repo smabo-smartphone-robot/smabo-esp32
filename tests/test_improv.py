@@ -61,12 +61,12 @@ def test_rpc_result_layout():
 
 
 def test_advertisement_fits_and_carries_state():
-    adv, resp = adv_payload(STATE_AUTHORIZED, "smabo-esp32-robot")
+    adv, resp = adv_payload(STATE_AUTHORIZED, "smabo-mcu")
     assert len(adv) <= 31 and len(resp) <= 31
     assert bytes((0x77, 0x46, STATE_AUTHORIZED)) in adv
     # 128-bit UUID is little-endian on air
     assert adv[5:21] == bytes(reversed(bytes.fromhex(improv.SERVICE_UUID.replace("-", ""))))
-    assert resp.endswith(b"smabo-esp32-robot")
+    assert resp.endswith(b"smabo-mcu")
 
 
 # ── the service, with a fake bluetooth module ──────────────────────────────
@@ -211,3 +211,9 @@ def test_start_only_when_wifi_is_down(ble):
     assert improv.start(cfg, FakeSta("x")) is None
 
 
+
+
+def test_the_bluetooth_name_has_smabo_in_front_once():
+    import improv
+    assert improv.ble_name("smabo-mcu") == "smabo-mcu"
+    assert improv.ble_name("kitchen") == "smabo-kitchen"

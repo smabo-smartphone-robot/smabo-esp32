@@ -1,11 +1,8 @@
 """WiFi station connection with simple retry."""
 
-import network
+import board
 
-try:
-    import uasyncio as asyncio
-except ImportError:
-    import asyncio
+from compat import asyncio
 
 
 async def connect(cfg):
@@ -27,24 +24,7 @@ async def connect(cfg):
     password = cfg.get("wifi.password")
     hostname = cfg.get("wifi.hostname")
 
-    # mDNS ホスト名を設定（network.hostname は active() より前に呼ぶ必要がある）
-    try:
-        network.hostname(hostname)
-    except Exception:
-        pass
-
-    sta = network.WLAN(network.STA_IF)
-    sta.active(True)
-    try:
-        sta.config(dhcp_hostname=hostname)
-    except Exception:
-        pass
-    # Wi-Fi power saving delays every ACK by up to a beacon interval, which
-    # caps TCP to a few KB/s: too slow for /scan. Keep the radio awake.
-    try:
-        sta.config(pm=sta.PM_NONE)
-    except Exception:
-        pass
+    sta = board.wlan(hostname)
 
     if not sta.isconnected():
         print("WiFi: connecting to", ssid)

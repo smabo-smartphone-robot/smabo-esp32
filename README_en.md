@@ -1,38 +1,38 @@
-# smabo-esp32
+# smabo-mcu
 
 *English / [日本語](./README.md)*
 
 <p align="center">
   <img src="docs/images/motion.gif" alt="Hands, neck, mobile robot and robot arm" width="880"><br>
-  <b>One ESP32 moves the hands, neck, wheels and arm</b>
+  <b>One microcontroller (ESP32 by default) moves the hands, neck, wheels and arm</b>
 </p>
 
 > **smabo** is a palm-sized smartphone robot: your phone becomes its face and sensors, and it snaps together like blocks without tools.
-> This repository is the ESP32 firmware (MicroPython). How to use it: [build guide](https://smabo-smartphone-robot.github.io/en/guides/smabo-esp32/). Other repositories: [smabo-smartphone-robot](https://github.com/smabo-smartphone-robot).
+> This repository is the microcontroller firmware (MicroPython). The default microcontroller is the ESP32. How to use it: [build guide](https://smabo-smartphone-robot.github.io/en/guides/smabo-mcu/). Other repositories: [smabo-smartphone-robot](https://github.com/smabo-smartphone-robot).
 
-Robot firmware for the ESP32 (MicroPython).
+Robot firmware for microcontrollers (MicroPython). The default microcontroller is the ESP32.
 
 It connects to the server (smabo-app on the phone) as a WebSocket client and drives the motors and servos from JSON commands. It sends the wheel speeds measured by the encoders; odometry is integrated on the server side.
 
-Settings (config / mode) are read and written not over WebSocket but through the **REST API** the ESP32 serves (`http_server.py`). smabo-web sends them through the server. Real-time control and telemetry use the WebSocket through the server.
+Settings (config / mode) are read and written not over WebSocket but through the **REST API** the microcontroller serves (`http_server.py`). smabo-web sends them through the server. Real-time control and telemetry use the WebSocket through the server.
 
 ## Where it fits
 
-The orange box is this repository. The ESP32 connects to the server in the phone (smabo-app), drives the motors and servos on its commands and sends sensor values.
+The orange box is this repository. the microcontroller connects to the server in the phone (smabo-app), drives the motors and servos on its commands and sends sensor values.
 
 ```mermaid
 flowchart LR
   subgraph phone["📱 phone"]
     app["📱 smabo-app<br/>face, sensors, speech, vision"]
-    hub["server :9090<br/>(inside the app)"]
+    server["server :9090<br/>(inside the app)"]
   end
   web["🖥️ smabo-web<br/>browser"]
-  esp["🔌 smabo-esp32<br/>motors, servos, LiDAR"]
+  esp["🔌 smabo-mcu<br/>motors, servos, LiDAR"]
   ext["🤖 extensions (programs on a PC)<br/>smabo-ros etc."]
-  app <-->|WebSocket| hub
-  web <-->|WebSocket| hub
-  esp <-->|WebSocket| hub
-  ext <-->|WebSocket| hub
+  app <-->|WebSocket| server
+  web <-->|WebSocket| server
+  esp <-->|WebSocket| server
+  ext <-->|WebSocket| server
   app -.->|"camera (WebRTC)"| web
   classDef here fill:#fde7c8,stroke:#d9822b,stroke-width:3px,color:#222
   class esp here
@@ -43,7 +43,7 @@ flowchart LR
 
 From the left: hands, neck, mobile robot with encoders, robot arm, and navigation (with a LiDAR). How to build and wire them is in the [guides](https://smabo-smartphone-robot.github.io/en/).
 
-![Robots the ESP32 drives](docs/images/robots.jpg)
+![Robots smabo-mcu drives](docs/images/robots.jpg)
 
 ## Requirements
 
@@ -106,11 +106,11 @@ mpremote connect /dev/ttyUSB0 repl
 
 ### Setting Wi-Fi over Bluetooth (Improv)
 
-If it cannot join Wi-Fi at startup, the ESP32 advertises over Bluetooth as `smabo-<hostname>` and waits. Press **Find ESP32** under "ESP32 Wi-Fi setup over Bluetooth" in smabo-web's settings (or the smabo-esp32 template) and send the SSID and password. The ESP32 tries to connect; if it succeeds, it saves them to `config.json` and returns the URL of its settings API. smabo-web sets that URL as the ESP32 host.
+If it cannot join Wi-Fi at startup, the microcontroller advertises over Bluetooth under its hostname (with `smabo-` in front when it does not start with it; `smabo-mcu` by default) and waits. Press **Find smabo-mcu** under "smabo-mcu Wi-Fi setup over Bluetooth" in smabo-web's settings (or the smabo-mcu template) and send the SSID and password. The microcontroller tries to connect; if it succeeds, it saves them to `config.json` and returns the URL of its settings API. smabo-web sets that URL as the microcontroller host.
 
 - It is the BLE version of [Improv Wi-Fi](https://www.improv-wifi.com/ble/), so other Improv tools can set it up too.
 - The browser must be Chrome or Edge, with the page opened over `https://` or `http://localhost` (a Web Bluetooth restriction).
-- Bluetooth is on only while Wi-Fi is not connected. It stops 10 seconds after setup. An ESP32 that is connected cannot have its Wi-Fi changed over Bluetooth (use the settings API or `config.json`).
+- Bluetooth is on only while Wi-Fi is not connected. It stops 10 seconds after setup. A microcontroller that is connected cannot have its Wi-Fi changed over Bluetooth (use the settings API or `config.json`).
 - While it is not on Wi-Fi, anyone nearby can send it Wi-Fi settings. If that is a concern, turn it off with `"improv": {"enabled": false}`.
 
 ## Modules
@@ -119,11 +119,15 @@ If it cannot join Wi-Fi at startup, the ESP32 advertises over Bluetooth as `smab
 |------|------|
 | `main.py` | Entry point, asyncio event loop |
 | `config.py` | Persistent settings (RAM + config.json, debounced saving) |
+| `config_rules.py` | Rules about the settings (which changes need a reboot, the Wi-Fi password is never sent back) |
+| `board.py`・`board_esp32.py`・`board_example.py` | What differs between microcontroller boards (default pins, bringing up the Wi-Fi radio). `sys.platform` picks `board_<name>.py`. `board_example.py` is the template for adding another microcontroller |
+| `compat.py` | What differs between MicroPython and desktop Python (the tests): asyncio and the clock, and small shared helpers |
 | `wifi_manager.py` | Wi-Fi connection and reconnection |
 | `improv.py` | Bluetooth setup when Wi-Fi is not connected (Improv Wi-Fi) |
 | `ws_client.py` | RFC 6455 WebSocket client (connects and reconnects to the server; no external libraries) |
 | `http_server.py` | REST API server for config/mode |
 | `robot.py` | Orchestrator (starting and stopping subsystems, modes, handling received commands) |
+| `tasks.py` | Named asyncio tasks (start once, stop by name) |
 | `server_link.py` | Talking to the server (advertise / subscribe, publish, parsing received frames) |
 | `robot_info.py` | Settings → what the robot is, in the common form (`/joint_info`, `/mobile_robot_info`, `/sensor_info`) |
 | `protocol_gen.py` | Topic table and protocol number (generated by smabo-protocol's `gen.py`; do not edit) |
@@ -131,7 +135,8 @@ If it cannot join Wi-Fi at startup, the ESP32 advertises over Bluetooth as `smab
 | `servo_pca9685.py` | Servo driver: angle → PCA9685 pulse |
 | `pca9685.py` | The PCA9685 chip itself (I2C) |
 | `random_motion.py` | Random motion per group |
-| `dc_motors.py` | Differential drive (cmd_vel, wheel speed control, dead-man stop) |
+| `dc_motors.py` | Wheeled drive (cmd_vel, wheel speed control, dead-man stop) |
+| `drive_diff.py` | Kinematics of a left and a right wheel (body speed ↔ wheel speeds); the only base supported now |
 | `motor_tb6612.py` | Motor driver: duty → TB6612 pins |
 | `encoder_irq.py` | Encoder driver: counting with GPIO interrupts |
 | `wheel_publisher.py` | Encoders → wheel speeds (/wheel_vels) |
@@ -194,11 +199,11 @@ Main topics:
 
 ### Settings REST API
 
-config / mode live on the ESP32's HTTP server (default `:80`). smabo-web reads and writes them through the server's
-`/devices/smabo-esp32/…`. A page opened on the local network can also call it directly; pages of other sites get 403 (`origin.py`).
+config / mode live on the microcontroller's HTTP server (default `:80`). smabo-web reads and writes them through the server's
+`/devices/smabo-mcu/…`. A page opened on the local network can also call it directly; pages of other sites get 403 (`origin.py`).
 There is no pairing or password: anyone on the same Wi-Fi can change the settings.
 
-![The ESP32 settings in smabo-web's Config tab](docs/images/config_en.webp)
+![the microcontroller settings in smabo-web's Config tab](docs/images/config_en.webp)
 
 | Method | Path | What it does |
 |--------|------|--------------|
@@ -208,14 +213,14 @@ There is no pairing or password: anyone on the same Wi-Fi can change the setting
 | `POST` | `/mode`   | Enables/disables subsystems (servos / dc_drive / encoder_drive / lidar) |
 
 The server's odometry integration needs the wheel geometry, covariances and frame names,
-so the ESP32 sends its config on `/config` to the server when it connects and when config/mode change
+so the microcontroller sends its config on `/config` to the server when it connects and when config/mode change
 (for the odom sync; not passed on to the web, but programs outside the phone receive it).
 
 ## ROS 2
 
-The ESP32 does not connect to the ROS 2 side (such as [smabo-ros](https://github.com/smabo-smartphone-robot/smabo-ros): Nav2 + MoveIt 2) directly.
-The ROS 2 side connects to the server (smabo-app) as a program outside the phone and receives the ESP32's `/scan`, `/wheel_vels`, `/joint_states` and so on.
-Nothing on the ESP32 needs changing.
+the microcontroller does not connect to the ROS 2 side (such as [smabo-ros](https://github.com/smabo-smartphone-robot/smabo-ros): Nav2 + MoveIt 2) directly.
+The ROS 2 side connects to the server (smabo-app) as a program outside the phone and receives the microcontroller's `/scan`, `/wheel_vels`, `/joint_states` and so on.
+Nothing on the microcontroller needs changing.
 
 ### LD06 LiDAR (`modes.lidar`)
 
@@ -288,11 +293,35 @@ mpremote connect /dev/ttyUSB0 reset
 
 - Without `driver` the standard part is used.
 - When a driver does not work, only that part is left out and smabo-web gets a notice. If one motor fails, both stop. If the encoders cannot be read under speed control, the robot stops driving.
-- `lidar.driver` can be changed without a restart (a newly sent file needs one). Changing any other `driver` with `POST /config` restarts the ESP32 by itself.
+- `lidar.driver` can be changed without a restart (a newly sent file needs one). Changing any other `driver` with `POST /config` restarts the microcontroller by itself.
 
 **Servos that tell their angle** (serial bus servos, for example): write `read()` in the driver, and the real angle is sent on `/joint_states` and used by the server (`reads_position` in `/joint_info` becomes `true`).
 At start-up such a joint stays where it is instead of going to the last commanded angle. While the angle cannot be read, the joint is left out of `/joint_states`.
 Servos on the PCA9685 send no angle back, so the commanded angle is reported.
+
+## Changing the base
+
+Only a left and a right wheel (differential drive, `drive_diff.py`) is supported now. How body speed and wheel speeds turn into each other (the kinematics) can be added with one file and a setting, like the other parts.
+
+1. Copy `drive_diff.py` to `drive_<name>.py` and fill in the three places marked `---` (the wheels, body speed → wheel speeds, wheel speeds → body speed).
+2. Write `"dc": {"drive": "<name>"}` in `config.json`. Changing it reboots.
+
+- Each wheel has its own motor. The motor driver needs an output named like each of `WHEELS` (`motor_tb6612.py` has `left` and `right`).
+- A base that is not a left and a right wheel cannot send `/wheel_vels` (left/right only): it sends its own `/odom` from the body speed of `body()`, and sets `measured` to `true` in `/mobile_robot_info`.
+- Only the left-and-right-wheel base is tested.
+
+## Adding another microcontroller
+
+Only the ESP32 is supported now. Another microcontroller with MicroPython and Wi-Fi (such as a Raspberry Pi Pico W) can be added with one file.
+Only the default pins and how the Wi-Fi radio comes up differ between boards. Motors, servos and the server link use MicroPython's common `machine` and `network`.
+
+1. Run `import sys; print(sys.platform)` on the board to get its name (`rp2` on a Pico W).
+2. Copy `board_example.py` to `board_<name>.py` and fill in the three places marked `---` (name, pins, Wi-Fi).
+3. Send it with the other files. `board.py` picks it by that name.
+
+- If a name is missing, startup stops and says which one.
+- On a board without Bluetooth, Wi-Fi setup over Bluetooth (Improv) is skipped. Without native code, `fastpath.py` falls back to plain Python.
+- Only the ESP32 is tested.
 
 ## Adding a sensor
 
@@ -341,17 +370,18 @@ mpremote connect /dev/ttyUSB0 reset
 - The `sensors` settings can also be changed with `POST /config`, without a restart.
 - Choose pins that the motors, encoders, I2C and LiDAR do not use.
 - When a sensor raises an exception, nothing is sent for it (the server does not take that as "nothing there"). smabo-web is told and it is tried again every 2 seconds. The other sensors and the robot keep working.
-- A sensor on something other than the ESP32 (such as a Raspberry Pi) works too: see [smabo-protocol's README](https://github.com/smabo-smartphone-robot/smabo-protocol/blob/main/README_en.md#distance-sensors-stopping-before-obstacles).
+- A sensor on something other than smabo-mcu (such as a Raspberry Pi) works too: see [smabo-protocol's README](https://github.com/smabo-smartphone-robot/smabo-protocol/blob/main/README_en.md#distance-sensors-stopping-before-obstacles).
 - If the LiDAR is not at the centre, set `lidar.x` and `lidar.y`; if you changed the body's size, set `"body": {"front", "back", "left", "right"}` (m from `base_link` to each edge), so that it stops at the right place.
 - The server decides to stop, so the readings and the stop command are late by the time they take over Wi-Fi. A bumper stops the robot after it has touched.
 
 ## Tests
 
-Without an ESP32, you can check the motor calculations, settings reads/writes and stop timers with Python on a PC. The `machine` module is replaced by a fake in `tests/conftest.py`.
+Without a microcontroller, you can check the motor calculations, settings reads/writes and stop timers with Python on a PC. The `machine` module is replaced by a fake in `tests/conftest.py`.
 
 ```bash
-pip install pytest
+pip install pytest ruff
 python -m pytest tests
+ruff check .        # lint (rules in ruff.toml)
 ```
 
 ## Versions and compatibility

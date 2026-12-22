@@ -1,7 +1,7 @@
 """Template for a distance sensor of your own (see sensors.py).
 
 Copy this file to ``sensor_<driver>.py`` (e.g. ``sensor_mytof.py``), write the
-two parts marked below, send it to the ESP32 and add to ``config.json``:
+two parts marked below, send it to the microcontroller and add to ``config.json``:
 
     "sensors": {"front": {"driver": "mytof", "x": 0.07, "y": 0.0, "yaw_deg": 0}}
 

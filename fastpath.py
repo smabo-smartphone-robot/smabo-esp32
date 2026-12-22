@@ -2,7 +2,7 @@
 
 MicroPython only: CPython cannot import this module (there is no
 ``micropython``), and the callers then use their plain-Python versions,
-which do exactly the same thing. On the ESP32 the callers compare both
+which do exactly the same thing. On the microcontroller the callers compare both
 versions once at start-up and fall back if they ever disagree.
 
   yd_scan / ld_scan   check one lidar packet's checksum and bin its points

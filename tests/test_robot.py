@@ -1,6 +1,6 @@
 """Pure helpers in robot.py: masked Wi-Fi passwords and reboot reasons."""
 
-from robot import WIFI_PASSWORD_MASK, _reboot_reasons, drop_masked_wifi_password
+from config_rules import WIFI_PASSWORD_MASK, reboot_reasons as _reboot_reasons, drop_masked_wifi_password
 
 
 def test_masked_password_is_dropped_and_other_wifi_keys_kept():
@@ -164,7 +164,7 @@ def test_on_connecting_it_says_who_and_what_it_is(tmp_path):
     r = Robot(cfg, servos=None, ws=Ws())
     r.on_server_connect()
     said = {f["topic"]: f["msg"] for f in Ws.sent if f["op"] == "publish"}
-    assert said["/hello"]["client"] == "smabo-esp32" and said["/hello"]["http_port"] == 80
+    assert said["/hello"]["client"] == "smabo-mcu" and said["/hello"]["http_port"] == 80
     assert said["/mobile_robot_info"]["measured"] is True
     assert said["/joint_info"]["joints"] and said["/sensor_info"] == {"sensors": []}
     assert "secret" not in json.dumps(Ws.sent)
