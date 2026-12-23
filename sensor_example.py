@@ -12,6 +12,10 @@ from machine import Pin
 
 
 class Sensor:
+    # --- 3. (optional) the settings a settings screen shows (config_schema.py);
+    # the keys are in this sensor's entry ---
+    SETTINGS = [{"key": "pin", "type": "pin", "help": "the switch, to GND"}]
+
     def __init__(self, spec):
         """``spec`` is this sensor's entry in the settings: put your own keys
         (pins, address ...) there and read them here."""

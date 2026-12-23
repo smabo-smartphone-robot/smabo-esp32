@@ -17,6 +17,14 @@ from machine import PWM, Pin
 
 
 class Servos:
+    # --- 3. (optional) the settings a settings screen shows (config_schema.py);
+    # "per": "joint" ones are in each joint's entry ---
+    SETTINGS = [
+        {"key": "pin", "per": "joint", "type": "pin"},
+        {"key": "min_us", "per": "joint", "type": "int", "min": 300, "max": 3000, "unit": "µs"},
+        {"key": "max_us", "per": "joint", "type": "int", "min": 300, "max": 3000, "unit": "µs"},
+    ]
+
     def __init__(self, cfg):
         """Called once at start-up. ``cfg.get("a.b")`` reads any setting, also
         ones of your own (e.g. the pins of a servo bus)."""

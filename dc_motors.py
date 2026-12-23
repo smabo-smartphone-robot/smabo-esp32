@@ -204,7 +204,7 @@ class WheelDrive:
         """Duty per m/s of wheel speed: the open-loop mapping."""
         return 1.0 / self._full_duty_speed()
 
-    def set_cmd_vel(self, linear_x, angular_z):
+    def set_cmd_vel(self, linear_x, angular_z, linear_y=0.0):
         """Map a Twist to normalised left/right wheel commands and apply them.
 
         Also refreshes the dead-man timer so the watchdog keeps the motors
@@ -216,6 +216,9 @@ class WheelDrive:
             Forward velocity command in m/s.
         angular_z : float
             Yaw rate command in rad/s (positive = counter-clockwise).
+        linear_y : float
+            Sideways velocity in m/s (positive = left). Only a drive that says
+            ``LATERAL = True`` gets it; the others ignore it.
 
         Returns
         -------
@@ -229,7 +232,10 @@ class WheelDrive:
         # robot turns at the commanded rate (Nav2 relies on that). The former
         # pure-spin special case drove |w|/max_angular as duty, which turned
         # ~4x faster than commanded and made Nav2 overshoot and oscillate.
-        speeds = self.kin.wheels(linear_x, angular_z)
+        if getattr(self.kin, "LATERAL", False):
+            speeds = self.kin.wheels(linear_x, angular_z, linear_y)
+        else:
+            speeds = self.kin.wheels(linear_x, angular_z)
         if self._speed_control():
             if self._blind:
                 return

@@ -149,12 +149,13 @@ DEFAULTS = {
 
     "dc": {
         "driver": "tb6612",        # motor_<driver>.py; it reads "pins" and "pwm_freq"
-        "drive": "diff",           # drive_<name>.py: how the base moves (only diff: a left and a right wheel)
+        "drive": "diff",           # drive_<name>.py: how the base moves (diff: a left and a right wheel)
         # The default pins are the board's (board.py).
         "pins": dict(board.DC_PINS),
         "pwm_freq": 1000,
         "max_linear": 0.30,        # m/s mapped to full duty
         "max_angular": 1.50,       # rad/s mapped to full duty
+        "max_lateral": 0.0,        # m/s sideways, for a drive that moves sideways (LATERAL); 0: it does not
         "wheel_radius": 0.030,     # m
         "wheel_separation": 0.130,  # m (track width, centre to centre of the tyres)
         "min_duty": 0.0,           # floor for any non-zero wheel duty: keeps a turning wheel from stalling (0 = off)

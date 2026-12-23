@@ -126,6 +126,7 @@ If it cannot join Wi-Fi at startup, the microcontroller advertises over Bluetoot
 | `improv.py` | Bluetooth setup when Wi-Fi is not connected (Improv Wi-Fi) |
 | `ws_client.py` | RFC 6455 WebSocket client (connects and reconnects to the server; no external libraries) |
 | `http_server.py` | REST API server for config/mode |
+| `config_schema.py` | What `GET /config/schema` returns (for each part, the drivers there are and the settings of the one in use) |
 | `robot.py` | Orchestrator (starting and stopping subsystems, modes, handling received commands) |
 | `tasks.py` | Named asyncio tasks (start once, stop by name) |
 | `server_link.py` | Talking to the server (advertise / subscribe, publish, parsing received frames) |
@@ -136,7 +137,7 @@ If it cannot join Wi-Fi at startup, the microcontroller advertises over Bluetoot
 | `pca9685.py` | The PCA9685 chip itself (I2C) |
 | `random_motion.py` | Random motion per group |
 | `dc_motors.py` | Wheeled drive (cmd_vel, wheel speed control, dead-man stop) |
-| `drive_diff.py` | Kinematics of a left and a right wheel (body speed ↔ wheel speeds); the only base supported now |
+| `drive_diff.py` | Kinematics of a left and a right wheel (body speed ↔ wheel speeds); the only base supported now; it ignores the sideways speed |
 | `motor_tb6612.py` | Motor driver: duty → TB6612 pins |
 | `encoder_irq.py` | Encoder driver: counting with GPIO interrupts |
 | `wheel_publisher.py` | Encoders → wheel speeds (/wheel_vels) |
@@ -209,6 +210,7 @@ There is no pairing or password: anyone on the same Wi-Fi can change the setting
 |--------|------|--------------|
 | `GET`  | `/config` | Returns the whole current config as JSON |
 | `POST` | `/config` | Deep-merges a config patch (restarts when pins/buses/Wi-Fi change) |
+| `GET`  | `/config/schema` | For each part, the drivers there are (files on the microcontroller) and the settings of the one in use (`SETTINGS`). smabo-web's Config tab builds its fields from it |
 | `GET`  | `/status` | Which parts are connected (servo board, LiDAR, encoders, the sensors you added); `null` when it cannot be told |
 | `POST` | `/mode`   | Enables/disables subsystems (servos / dc_drive / encoder_drive / lidar) |
 
@@ -295,6 +297,19 @@ mpremote connect /dev/ttyUSB0 reset
 - When a driver does not work, only that part is left out and smabo-web gets a notice. If one motor fails, both stop. If the encoders cannot be read under speed control, the robot stops driving.
 - `lidar.driver` can be changed without a restart (a newly sent file needs one). Changing any other `driver` with `POST /config` restarts the microcontroller by itself.
 
+Write `SETTINGS` in the driver's class, and smabo-web's Config tab shows them as that part's fields (`GET /config/schema`). Without it, write the settings in `config.json`.
+
+```python
+SETTINGS = [
+    {"key": "dc.left_pins", "type": "pins", "help": "two GPIO numbers", "reboot": True},
+    {"key": "dc.pwm_freq", "type": "int", "min": 100, "max": 40000, "unit": "Hz"},
+]
+```
+
+- `key` is where it is in the settings; `type` is one of `int`, `float`, `str`, `bool`, `pin`, `pins`. `min`, `max`, `unit` and `help` may be left out.
+- An item with `"reboot": True` restarts the microcontroller when changed (pins, buses: what is read only at start-up).
+- For an item of each joint (a PCA9685 channel, for example), add `"per": "joint"` and write the name inside the joint as `key` (e.g. `"key": "channel"`).
+
 **Servos that tell their angle** (serial bus servos, for example): write `read()` in the driver, and the real angle is sent on `/joint_states` and used by the server (`reads_position` in `/joint_info` becomes `true`).
 At start-up such a joint stays where it is instead of going to the last commanded angle. While the angle cannot be read, the joint is left out of `/joint_states`.
 Servos on the PCA9685 send no angle back, so the commanded angle is reported.
@@ -307,7 +322,9 @@ Only a left and a right wheel (differential drive, `drive_diff.py`) is supported
 2. Write `"dc": {"drive": "<name>"}` in `config.json`. Changing it reboots.
 
 - Each wheel has its own motor. The motor driver needs an output named like each of `WHEELS` (`motor_tb6612.py` has `left` and `right`).
-- A base that is not a left and a right wheel cannot send `/wheel_vels` (left/right only): it sends its own `/odom` from the body speed of `body()`, and sets `measured` to `true` in `/mobile_robot_info`.
+- A base that also moves sideways (mecanum or omni wheels) writes `LATERAL = True` in its class and takes the sideways speed too, `wheels(vx, wz, vy)` (`vy` in m/s, left positive). With `dc.max_lateral` (m/s) set, `/mobile_robot_info` tells it as `max_lateral`, and smabo-web and the LLM offer sideways moves.
+- A base without `LATERAL` (such as `drive_diff.py`) is called with `wheels(vx, wz)` as before and ignores `linear.y` of `/cmd_vel`, as ROS's diff_drive_controller does.
+- A base that is not a left and a right wheel cannot send `/wheel_vels` (left/right only). This firmware has no `/odom` of its own for it: it drives with `dc_drive` (nothing measured), or you send your own `/odom` with `body()`.
 - Only the left-and-right-wheel base is tested.
 
 ## Adding another microcontroller

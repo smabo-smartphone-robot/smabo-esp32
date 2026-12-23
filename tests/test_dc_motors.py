@@ -296,3 +296,30 @@ def test_trim_scales_the_measured_speeds_under_speed_control():
     assert trimmed(0.2, 0.2, 0.0) == (0.2, 0.2)
     left, right = trimmed(0.2, 0.2, 0.05)       # drifts right: left reads faster
     assert left == pytest.approx(0.21) and right == pytest.approx(0.19)
+
+
+def test_a_left_and_right_drive_ignores_the_sideways_speed(drive):
+    drive.set_cmd_vel(0.2, 0.5)
+    without = (wheel(drive.left), wheel(drive.right))
+    drive.set_cmd_vel(0.2, 0.5, 0.3)
+    assert (wheel(drive.left), wheel(drive.right)) == without
+
+
+def test_a_sideways_drive_gets_the_sideways_speed(drive):
+    got = []
+
+    class Sideways:
+        WHEELS = ("left", "right")
+        LATERAL = True
+
+        def wheels(self, vx, wz, vy):
+            got.append((vx, wz, vy))
+            return (vy, -vy)
+
+        def full_speed(self):
+            return 1.0
+
+    drive.kin = Sideways()
+    drive.set_cmd_vel(0.0, 0.0, 0.25)
+    assert got == [(0.0, 0.0, 0.25)]
+    assert wheel(drive.left) > 0 > wheel(drive.right)

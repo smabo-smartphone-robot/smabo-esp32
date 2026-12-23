@@ -28,6 +28,8 @@ Config and mode themselves are set over REST (http_server.py), not here.
 
 import json
 
+import drivers
+
 # The topic tables and protocol number are generated from smabo-protocol
 # (protocol_gen.py); this firmware's version is sent with them on /hello.
 from protocol_gen import ADVERTISE, PROTOCOL_VERSION, SUBSCRIBE
@@ -36,6 +38,15 @@ from robot_info import robot_info
 CLIENT_NAME = "smabo-mcu"
 FIRMWARE_VERSION = "0.3.0"
 
+
+
+def _moves_sideways(config):
+    """The base's drive (``drive_<name>.py``) says ``LATERAL = True``."""
+    name = ((config.get("dc") or {}).get("drive")) or "diff"
+    try:
+        return bool(getattr(drivers.load("drive", name), "LATERAL", False))
+    except Exception:  # noqa: BLE001 - a missing or broken drive file: not sideways
+        return False
 
 class ServerLink:
     """Formats outbound frames for, and parses inbound frames from, the server.
@@ -75,7 +86,7 @@ class ServerLink:
 
         Wi-Fi credentials are left out: any program may read this topic.
         """
-        for topic, msg in robot_info(config):
+        for topic, msg in robot_info(config, _moves_sideways(config)):
             self.publish(topic, msg, must=True)
         snapshot = {k: v for k, v in config.items() if k != "wifi"}
         self.publish("/config", {"data": json.dumps(snapshot)}, must=True)

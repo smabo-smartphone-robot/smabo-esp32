@@ -16,6 +16,18 @@ from pca9685 import PCA9685
 
 
 class Servos:
+    # "per": "joint": in each joint's entry (servos.joints.<name>)
+    SETTINGS = [
+        {"key": "i2c.sda", "type": "pin", "reboot": True},
+        {"key": "i2c.scl", "type": "pin", "reboot": True},
+        {"key": "i2c.freq", "type": "int", "min": 10000, "max": 1000000, "unit": "Hz", "reboot": True},
+        {"key": "pca9685.address", "type": "int", "min": 0, "max": 127, "help": "I2C address (64 = 0x40)", "reboot": True},
+        {"key": "pca9685.freq", "type": "int", "min": 24, "max": 1526, "unit": "Hz", "reboot": True},
+        {"key": "channel", "per": "joint", "type": "int", "min": 0, "max": 15},
+        {"key": "min_us", "per": "joint", "type": "int", "min": 300, "max": 3000, "unit": "µs"},
+        {"key": "max_us", "per": "joint", "type": "int", "min": 300, "max": 3000, "unit": "µs"},
+    ]
+
     def __init__(self, cfg):
         i2c = I2C(0,
                   scl=Pin(cfg.get("i2c.scl")),

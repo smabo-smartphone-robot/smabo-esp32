@@ -640,8 +640,9 @@ class Robot:
         if topic == "/cmd_vel":
             if self.drive is not None:
                 lin = (msg.get("linear")  or {}).get("x", 0.0)
+                lat = (msg.get("linear")  or {}).get("y", 0.0)
                 ang = (msg.get("angular") or {}).get("z", 0.0)
-                self.drive.set_cmd_vel(lin, ang)
+                self.drive.set_cmd_vel(lin, ang, lat)
 
         elif topic == "/joint_trajectory":
             names  = msg.get("joint_names") or []

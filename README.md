@@ -133,6 +133,7 @@ mpremote connect /dev/ttyUSB0 repl
 | `improv.py` | Wi-Fi につながらないときの Bluetooth 設定（Improv Wi-Fi） |
 | `ws_client.py` | RFC 6455 WebSocket クライアント（サーバーへ接続・自動再接続、外部ライブラリ不要） |
 | `http_server.py` | config/mode の REST API サーバ |
+| `config_schema.py` | `GET /config/schema` の中身（部品ごとの、使えるドライバーと、今のドライバーの設定の項目） |
 | `robot.py` | オーケストレータ（サブシステムの起動停止・モード管理・受信指令の処理） |
 | `tasks.py` | 名前付きの asyncio のタスク（起動・名前での停止） |
 | `server_link.py` | サーバーとの通信（advertise / subscribe・publish・受信フレームの解釈） |
@@ -143,7 +144,7 @@ mpremote connect /dev/ttyUSB0 repl
 | `pca9685.py` | PCA9685 のチップの制御（I2C） |
 | `random_motion.py` | グループ単位のランダム動作 |
 | `dc_motors.py` | 車輪の走行（cmd_vel受信・車輪速度制御・デッドマン停止） |
-| `drive_diff.py` | 差動 2 輪の運動学（体の速度 ↔ 左右の車輪の速度）。今対応している台車はこれだけ |
+| `drive_diff.py` | 差動 2 輪の運動学（体の速度 ↔ 左右の車輪の速度）。今対応している台車はこれだけ。横の速さは無視する |
 | `motor_tb6612.py` | モーターのドライバー: デューティ → TB6612 のピン |
 | `encoder_irq.py` | エンコーダのドライバー: GPIO割り込みによるカウント |
 | `wheel_publisher.py` | エンコーダ → ホイール速度（/wheel_vels）送信 |
@@ -219,6 +220,7 @@ config / mode はマイコンの HTTP サーバ（既定 `:80`）にあります
 |----------|------|------|
 | `GET`  | `/config` | 現在の全 config を JSON で返す |
 | `POST` | `/config` | config パッチを deep-merge（ピン/バス/WiFi 変更時は再起動） |
+| `GET`  | `/config/schema` | 部品ごとの、使えるドライバー（マイコンの中のファイル）と、今のドライバーの設定の項目（`SETTINGS`）。smabo-web の設定画面が欄を作るのに使う |
 | `GET`  | `/status` | 部品の接続状態（サーボの基板・LiDAR・エンコーダー・自分で足したセンサー）。確かめられないものは `null` |
 | `POST` | `/mode`   | サブシステムの有効/無効（servos / dc_drive / encoder_drive / lidar） |
 
@@ -306,6 +308,19 @@ mpremote connect /dev/ttyUSB0 reset
 - ドライバーが動かないときは、その部品だけを止めて smabo-web に知らせます。モーターは、片方でも動かなければ両方を止めます。速度制御で走っているときにエンコーダーが読めなくなったら、走るのを止めます。
 - `lidar.driver` は再起動なしで変えられます（新しいファイルを送ったときは再起動が要ります）。ほかの `driver` を `POST /config` で変えると、自動で再起動します。
 
+ドライバーのクラスに `SETTINGS` を書くと、smabo-web の設定画面に、その部品の欄として出ます（`GET /config/schema`）。書かなければ、設定は `config.json` に書きます。
+
+```python
+SETTINGS = [
+    {"key": "dc.left_pins", "type": "pins", "help": "two GPIO numbers", "reboot": True},
+    {"key": "dc.pwm_freq", "type": "int", "min": 100, "max": 40000, "unit": "Hz"},
+]
+```
+
+- `key` は設定の中の場所、`type` は `int`・`float`・`str`・`bool`・`pin`・`pins` のどれかです。`min`・`max`・`unit`・`help` は書かなくてもかまいません。
+- `"reboot": True` の項目は、変えると再起動します（ピンやバスなど、起動したときにだけ読むもの）。
+- 関節ごとの項目（PCA9685 のチャンネルなど）は、`"per": "joint"` を付けて関節の中の名前を `key` に書きます（例: `"key": "channel"`）。
+
 **角度を読めるサーボ**（シリアルバスサーボなど）は、ドライバーに `read()` を書くと、実際の角度が `/joint_states` に出て、サーバーもその角度を使います（`/joint_info` の `reads_position` が `true` になります）。
 起動したときは、最後の指令の角度へ動かず、今の角度で止まります。角度が読めないときは、その関節を `/joint_states` に出しません。
 PCA9685 のサーボは角度を返さないので、指令した角度が出ます。
@@ -318,7 +333,9 @@ PCA9685 のサーボは角度を返さないので、指令した角度が出ま
 2. `config.json` に `"dc": {"drive": "<名前>"}` と書きます。変えると再起動します。
 
 - 車輪 1 つにモーター 1 つを使います。モーターのドライバーには、`WHEELS` の名前と同じ出力が要ります（`motor_tb6612.py` は `left` と `right`）。
-- 左右 2 輪でない台車は `/wheel_vels`（左右だけ）を送れないので、`body()` で求めた体の速度から自分で `/odom` を送り、`/mobile_robot_info` の `measured` を `true` にします。
+- 横にも動ける台車（メカナムホイール・オムニホイール）は、クラスに `LATERAL = True` と書き、`wheels(vx, wz, vy)` で横の速さ `vy`（m/s、左が正）も受け取ります。設定の `dc.max_lateral`（m/s）も書くと、`/mobile_robot_info` の `max_lateral` で知らせ、smabo-web と LLM が横の操作を出します。
+- `LATERAL` のない台車（`drive_diff.py` など）は、今までどおり `wheels(vx, wz)` で呼ばれ、`/cmd_vel` の横の速さ（`linear.y`）を無視します。ROS の diff_drive_controller と同じです。
+- 左右 2 輪でない台車は `/wheel_vels`（左右だけ）を送れません。このファームウェアには、その台車の `/odom` を作る処理はありません。`dc_drive`（動いた量を測らない）で走るか、`body()` を使って自分で `/odom` を送ります。
 - 確かめているのは左右 2 輪だけです。
 
 ## ほかのマイコンを足す

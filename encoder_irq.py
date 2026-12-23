@@ -39,6 +39,9 @@ _STEP = (0, -1, 1, 0,
 class Encoder:
     """Software x4 quadrature decoder driven by GPIO edge interrupts (state table)."""
 
+    SETTINGS = [{"key": "encoder.%s.%s" % (side, ch), "type": "pin", "reboot": True}
+                for side in ("left", "right") for ch in ("a", "b")]
+
     def __init__(self, spec):
         """Attach edge interrupt handlers to the A and B channel pins.
 

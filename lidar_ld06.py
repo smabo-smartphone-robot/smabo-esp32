@@ -230,6 +230,13 @@ def _fmt(x):
 class Ld06:
     """Parse the lidar's UART stream and publish /scan once per revolution."""
 
+    SETTINGS = [
+        {"key": "lidar.uart", "type": "int", "min": 0, "max": 2, "help": "UART number"},
+        {"key": "lidar.rx", "type": "pin"},
+        {"key": "lidar.tx", "type": "pin", "help": "-1: not used"},
+        {"key": "lidar.baud", "type": "int", "min": 1200, "max": 2000000},
+    ]
+
     def __init__(self, cfg):
         self.cfg = cfg
         _load_scanners()

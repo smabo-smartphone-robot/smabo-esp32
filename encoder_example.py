@@ -16,6 +16,10 @@ from machine import Pin
 
 
 class Encoder:
+    # optional: the settings a settings screen shows (config_schema.py)
+    SETTINGS = [{"key": "encoder.%s.%s" % (side, p), "type": "pin", "reboot": True}
+                for side in ("left", "right") for p in ("pulse", "dir")]
+
     def __init__(self, spec):
         """One wheel. ``spec`` is ``encoder.left`` or ``encoder.right``: put your
         own keys (pins, address ...) there."""

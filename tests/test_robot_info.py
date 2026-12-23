@@ -60,3 +60,10 @@ def test_each_message_stays_small():
     """They go out as one frame each; the classic ESP32 has little memory."""
     for topic, msg in robot_info(DEFAULTS):
         assert len(json.dumps(msg)) < 2500, topic
+
+
+def test_max_lateral_only_for_a_drive_that_moves_sideways():
+    cfg = {"modes": {"dc_drive": True}, "dc": {"max_lateral": 0.2}}
+    assert "max_lateral" not in mobile_robot_info(cfg)
+    assert mobile_robot_info(cfg, lateral=True)["max_lateral"] == 0.2
+    assert "max_lateral" not in mobile_robot_info({"modes": {"dc_drive": True}, "dc": {"max_lateral": 0}}, lateral=True)
