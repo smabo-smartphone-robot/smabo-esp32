@@ -38,3 +38,16 @@ def test_a_drive_name_must_be_a_plain_name():
 def test_changing_the_drive_needs_a_reboot():
     assert "dc.drive" in config_rules.reboot_reasons({"dc": {"drive": "mine"}}, {"dc": {"drive": "diff"}})
     assert "dc.drive" not in config_rules.reboot_reasons({"dc": {"drive": "diff"}}, {"dc": {"drive": "diff"}})
+
+
+def test_diff_does_not_move_sideways():
+    assert _diff().LATERAL is False
+
+
+def test_the_info_tells_sideways_only_for_a_drive_that_says_so(tmp_path, monkeypatch):
+    import server_link
+    assert server_link._drive({"dc": {"drive": "diff"}}) == (False, ("left", "right"))
+    assert server_link._drive({"dc": {"drive": "nosuchdrive"}}) == (False, ("left", "right"))
+    (tmp_path / "drive_side.py").write_text("class Kinematics:\n    LATERAL = True\n    WHEELS = ('fl', 'fr', 'rl', 'rr')\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    assert server_link._drive({"dc": {"drive": "side"}}) == (True, ("fl", "fr", "rl", "rr"))

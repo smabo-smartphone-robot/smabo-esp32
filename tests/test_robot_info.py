@@ -41,9 +41,11 @@ def test_driving():
            "encoder": {"cpr": 8, "odom_frame": "odom", "base_frame": "base_link", "covariance": {"pose_xx": 0.01}},
            "body": {"front": 0.1, "back": 0.1, "left": 0.1, "right": 0.1}}
     assert mobile_robot_info(cfg) == {
-        "enabled": True, "measured": True, "max_linear": 0.3, "max_angular": 1.5, "wheel_separation": 0.2,
+        "enabled": True, "measured": True, "wheel_joints": ["left_wheel_joint", "right_wheel_joint"],
+        "max_linear": 0.3, "max_angular": 1.5, "wheel_separation": 0.2,
         "odom_frame": "odom", "base_frame": "base_link", "covariance": {"pose_xx": 0.01},
         "front": 0.1, "back": 0.1, "left": 0.1, "right": 0.1}
+    assert mobile_robot_info(cfg, wheels=("fl", "fr"))["wheel_joints"] == ["fl_wheel_joint", "fr_wheel_joint"]
     assert mobile_robot_info({"modes": {"dc_drive": True}}) == {"enabled": True, "measured": False}
     assert mobile_robot_info({}) == {"enabled": False, "measured": False}
 
@@ -51,8 +53,9 @@ def test_driving():
 def test_where_the_sensors_sit():
     got = sensor_info({"modes": {"lidar": True}, "lidar": {"frame_id": "laser"}, "sensors": {
         "front": {"driver": "tof", "x": 0.07, "yaw_deg": 90}, "off": {"driver": "tof", "enabled": False}, "bad": 3}})
-    assert got["sensors"] == [{"name": "laser", "x": 0.0, "y": 0.0, "yaw": 0.0},
-                              {"name": "front", "x": 0.07, "y": 0.0, "yaw": pytest.approx(pi / 2)}]
+    assert got["sensors"] == [{"name": "laser", "x": 0.0, "y": 0.0, "z": 0.0, "yaw": 0.0, "pitch": 0.0},
+                              {"name": "front", "x": 0.07, "y": 0.0, "z": 0.0, "yaw": pytest.approx(pi / 2),
+                               "pitch": 0.0}]
     assert sensor_info({}) == {"sensors": []}
 
 
@@ -60,3 +63,29 @@ def test_each_message_stays_small():
     """They go out as one frame each; the classic ESP32 has little memory."""
     for topic, msg in robot_info(DEFAULTS):
         assert len(json.dumps(msg)) < 2500, topic
+
+
+def test_max_lateral_only_for_a_drive_that_moves_sideways():
+    cfg = {"modes": {"dc_drive": True}, "dc": {"max_lateral": 0.2}}
+    assert "max_lateral" not in mobile_robot_info(cfg)
+    assert mobile_robot_info(cfg, lateral=True)["max_lateral"] == 0.2
+    assert "max_lateral" not in mobile_robot_info({"modes": {"dc_drive": True}, "dc": {"max_lateral": 0}}, lateral=True)
+
+
+def test_height_and_tilt_and_the_sensors_that_are_not_distance():
+    cfg = {"sensors": {"floor": {"driver": "tof", "z": 0.05, "pitch_deg": 30},
+                       "room": {"driver": "thermo"}}}
+    got = sensor_info(cfg, not_distance=("room",))["sensors"]
+    assert [s["name"] for s in got] == ["floor"]
+    assert got[0]["z"] == 0.05 and got[0]["pitch"] == pytest.approx(pi / 6)
+
+
+def test_a_car_like_base_tells_its_turning_radius():
+    assert "min_turning_radius" not in mobile_robot_info({"dc": {"min_turning_radius": 0.0}})
+    assert mobile_robot_info({"dc": {"min_turning_radius": 0.4}})["min_turning_radius"] == 0.4
+
+
+def test_a_velocity_joint_turns_round_and_round():
+    j = joint_info({"servos": {"joints": {"spin": {"mode": "velocity", "max_speed": 180, "min_angle": -90}}}})
+    assert j["joints"] == [{"name": "spin", "type": "continuous", "command": "velocity",
+                            "enabled": True, "max_speed": pytest.approx(pi)}]

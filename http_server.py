@@ -6,6 +6,7 @@ other sites get 403):
 
     GET  /config           → full live config (JSON, wifi.password shown as "****")
     POST /config  {patch}  → deep-merge a config patch (may reboot)
+    GET  /config/schema    → what each part's driver lets set (config_schema.py)
     POST /mode    {modes}  → enable/disable subsystems
     GET  /status           → which parts answer now (Robot.status_json)
 
@@ -131,6 +132,10 @@ class ConfigHTTPServer:
             else:
                 self.robot.set_config(patch)
                 await self._json(writer, 200, {"ok": True}, cors)
+
+        elif path == "/config/schema" and method == "GET":
+            import config_schema  # only when a settings screen asks
+            await self._json(writer, 200, config_schema.schema(self.robot.cfg), cors)
 
         elif path == "/mode" and method == "POST":
             modes = self._parse(body)

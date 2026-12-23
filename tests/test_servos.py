@@ -79,3 +79,52 @@ def test_a_missing_board_is_an_error_at_start_and_not_alive_later(monkeypatch):
     monkeypatch.setattr(servo_pca9685, "I2C", NoBoard)
     with pytest.raises(OSError):
         Servos(Cfg())
+
+
+class _Rec:
+    def __init__(self):
+        self.calls = []
+
+    def write(self, spec, angle):
+        self.calls.append((spec["channel"], angle))
+
+    def off(self, spec):
+        self.calls.append((spec["channel"], None))
+
+
+def test_a_velocity_joint_turns_at_the_speed_it_is_told_and_stops_on_its_own(monkeypatch):
+    import servo_controller
+    now = [0]
+    monkeypatch.setattr(servo_controller, "_ticks_ms", lambda: now[0])
+    rec = _Rec()
+    group = JointGroup(rec, {"arm": spec(channel=1), "wheel": spec(channel=5, mode="velocity", max_speed=180)})
+    assert "wheel" in group.spinners and "wheel" not in group.joints
+    assert rec.calls[-1] == (5, 0.0)                      # starts stopped: the middle of the range
+    group.set_velocity("wheel", 3.14159265 / 2)           # half of 180 deg/s
+    assert rec.calls[-1] == (5, pytest.approx(45.0))
+    group.set_velocity("wheel", -10)                      # beyond full speed
+    assert rec.calls[-1] == (5, -90.0)
+    now[0] = 400
+    group._stop_idle_spinners(now[0])
+    assert rec.calls[-1] == (5, -90.0)
+    now[0] = 600                                          # no command for 0.5 s
+    group._stop_idle_spinners(now[0])
+    assert rec.calls[-1] == (5, 0.0)
+    assert "wheel" not in group.get_state()
+
+
+def test_hold_freezes_the_joints_until_released():
+    rec = _Rec()
+    group = JointGroup(rec, {"arm": spec(channel=1, max_speed=90), "wheel": spec(channel=5, mode="velocity")})
+    group.set_velocity("wheel", 1.0)
+    group.load_trajectory(["arm"], [{"positions": [1.0]}])
+    group.hold()
+    assert rec.calls[-1] == (5, 0.0) and group._traj_queue == []
+    n = len(rec.calls)
+    group.set_angle_deg("arm", 50)
+    group.set_velocity("wheel", 1.0)
+    group.load_trajectory(["arm"], [{"positions": [1.0]}])
+    assert len(rec.calls) == n and group._traj_queue == []
+    group.release()
+    group.set_angle_deg("arm", 50)
+    assert group._target["arm"] == 50

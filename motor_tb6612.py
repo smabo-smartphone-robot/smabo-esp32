@@ -45,6 +45,11 @@ class _Channel:
 class Motors:
     """Both motors of the robot; STBY is raised so that the chip is on."""
 
+    # what a settings screen shows for this driver (config_schema.py)
+    SETTINGS = [
+        {"key": "dc.pins.%s" % p, "type": "pin", "reboot": True} for p in ("stby", "ain1", "ain2", "pwma", "bin1", "bin2", "pwmb")
+    ] + [{"key": "dc.pwm_freq", "type": "int", "min": 100, "max": 40000, "unit": "Hz", "help": "PWM frequency"}]
+
     def __init__(self, dc):
         p = dc["pins"]
         freq = dc["pwm_freq"]

@@ -11,13 +11,19 @@ The server serves ``ws://<server>:9090`` and takes rosbridge v2.0 JSON frames:
                                      what the robot is (robot_info.py)
                  /config             std_msgs/String, our settings minus wifi, for
                                      smabo-web's settings screen
-                 /wheel_vels         {left, right (m/s), dt (s)}  → server integrates /odom
-                 /joint_states       sensor_msgs/JointState
+                 /odom               nav_msgs/Odometry, integrated here (odom.py)
+                 /joint_states       sensor_msgs/JointState: the servos, and the
+                                     wheels (<wheel>_wheel_joint, rad and rad/s)
                  /scan               sensor_msgs/LaserScan
                  /range              sensor_msgs/Range (sensors.py), header.frame_id = its name
+                 /sensor_values      smabo_interfaces/SensorValues: sensors that measure
+                                     other things (sensors.py)
+                 /battery_state      sensor_msgs/BatteryState (batteries.py), location = its name
+                 /diagnostics        diagnostic_msgs/DiagnosticArray: a part that does not work
                  /pong               std_msgs/String (echo of /ping)
                {"op":"notice","message":"..."}
-  inbound      {"op":"publish","topic":"/cmd_vel" | "/joint_trajectory" | "/ping", ...}
+  inbound      {"op":"publish","topic":"/cmd_vel" | "/joint_trajectory" | "/joint_command"
+                | "/emergency_stop" | "/ping", ...}
                /server/info  {protocol, server, version, ...}: warn if protocol differs
 
 The tables come from smabo-protocol (protocol_gen.py, generated; do not edit
@@ -28,6 +34,8 @@ Config and mode themselves are set over REST (http_server.py), not here.
 
 import json
 
+import drivers
+
 # The topic tables and protocol number are generated from smabo-protocol
 # (protocol_gen.py); this firmware's version is sent with them on /hello.
 from protocol_gen import ADVERTISE, PROTOCOL_VERSION, SUBSCRIBE
@@ -35,6 +43,30 @@ from robot_info import robot_info
 
 CLIENT_NAME = "smabo-mcu"
 FIRMWARE_VERSION = "0.3.0"
+
+
+
+def _drive(config):
+    """What the base's drive (``drive_<name>.py``) says: (``LATERAL``, ``WHEELS``)."""
+    name = ((config.get("dc") or {}).get("drive")) or "diff"
+    try:
+        kin = drivers.load("drive", name)
+        return bool(getattr(kin, "LATERAL", False)), tuple(getattr(kin, "WHEELS", ("left", "right")))
+    except Exception:  # noqa: BLE001 - a missing or broken drive file: two wheels, not sideways
+        return False, ("left", "right")
+
+def value_sensors(config):
+    """The sensors whose driver measures something other than a distance (it has ``UNITS``)."""
+    out = []
+    for name, s in ((config.get("sensors") or {}).items()):
+        if not (isinstance(s, dict) and s.get("driver")):
+            continue
+        try:
+            if getattr(drivers.load("sensor", s["driver"]), "UNITS", None) is not None:
+                out.append(name)
+        except Exception:  # noqa: BLE001 - a missing or broken file: taken as a distance sensor
+            pass
+    return out
 
 
 class ServerLink:
@@ -75,7 +107,8 @@ class ServerLink:
 
         Wi-Fi credentials are left out: any program may read this topic.
         """
-        for topic, msg in robot_info(config):
+        lateral, wheels = _drive(config)
+        for topic, msg in robot_info(config, lateral, value_sensors(config), wheels):
             self.publish(topic, msg, must=True)
         snapshot = {k: v for k, v in config.items() if k != "wifi"}
         self.publish("/config", {"data": json.dumps(snapshot)}, must=True)

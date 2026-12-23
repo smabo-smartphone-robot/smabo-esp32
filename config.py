@@ -149,12 +149,14 @@ DEFAULTS = {
 
     "dc": {
         "driver": "tb6612",        # motor_<driver>.py; it reads "pins" and "pwm_freq"
-        "drive": "diff",           # drive_<name>.py: how the base moves (only diff: a left and a right wheel)
+        "drive": "diff",           # drive_<name>.py: how the base moves (diff: a left and a right wheel)
         # The default pins are the board's (board.py).
         "pins": dict(board.DC_PINS),
         "pwm_freq": 1000,
         "max_linear": 0.30,        # m/s mapped to full duty
         "max_angular": 1.50,       # rad/s mapped to full duty
+        "max_lateral": 0.0,        # m/s sideways, for a drive that moves sideways (LATERAL); 0: it does not
+        "min_turning_radius": 0.0,  # m, for a car-like base that cannot turn on the spot; 0: it can
         "wheel_radius": 0.030,     # m
         "wheel_separation": 0.130,  # m (track width, centre to centre of the tyres)
         "min_duty": 0.0,           # floor for any non-zero wheel duty: keeps a turning wheel from stalling (0 = off)
@@ -162,7 +164,7 @@ DEFAULTS = {
         # (< 0 when it drifts left); 0.01 = 1 %. Slows the left wheel and speeds up
         # the right one by this fraction. With encoders it scales the measured
         # wheel speeds (a tyre or encoder slightly off), so speed control drives
-        # the wheels evenly and /wheel_vels (odometry) follows the real motion;
+        # the wheels evenly and /odom follows the real motion;
         # without speed control it scales the drive.
         "trim": 0.0,
         "start_duty": 0.0,         # kick-start duty from rest / on reversing: breaks static friction (0 = off)
@@ -228,11 +230,14 @@ DEFAULTS = {
 
     # -----------------------------------------------------------------------
     # Distance sensors of your own → /range (sensors.py, sensor_example.py).
-    # The server stops the LLM's `move` before what they see. name → entry:
+    # The server stops the LLM's `move` before what they see. A driver with
+    # UNITS measures other things (temperature ...) → /sensor_values. name → entry:
     #   "front": {
     #       "driver": "mytof",      # sensor_mytof.py
     #       "x": 0.07, "y": 0.0,    # where it sits: m from base_link, front and left positive
+    #       "z": 0.03,              # m above the floor (0: not known)
     #       "yaw_deg": 0.0,         # which way it looks, left positive (180 = back)
+    #       "pitch_deg": 0.0,       # down positive: one looking down does not take the floor for a wall
     #       "max_range": 2.0,       # m
     #       # optional: "fov_deg", "min_range", "rate" (Hz, 5 or more),
     #       # "radiation_type", "enabled", and whatever the driver needs (pins ...)
@@ -240,6 +245,17 @@ DEFAULTS = {
     # Changes apply without a reboot; a new driver file needs one.
     # -----------------------------------------------------------------------
     "sensors": {},
+
+    # -----------------------------------------------------------------------
+    # Batteries → /battery_state (batteries.py, battery_adc.py). name → entry;
+    # the name is its location (the phone's is "phone"):
+    #   "base": {
+    #       "driver": "adc",        # battery_adc.py
+    #       "pin": 34, "divider": 2.0, "full": 8.4, "empty": 6.0,
+    #       # optional: "rate" (Hz, default 0.2), "enabled"
+    #   }
+    # -----------------------------------------------------------------------
+    "batteries": {},
 }
 
 

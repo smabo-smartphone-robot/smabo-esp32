@@ -12,7 +12,7 @@
 
 Robot firmware for microcontrollers (MicroPython). The default microcontroller is the ESP32.
 
-It connects to the server (smabo-app on the phone) as a WebSocket client and drives the motors and servos from JSON commands. It sends the wheel speeds measured by the encoders; odometry is integrated on the server side.
+It connects to the server (smabo-app on the phone) as a WebSocket client and drives the motors and servos from JSON commands. It integrates the pose and heading from the encoders and sends them on `/odom` (the wheels' angles and speeds go on `/joint_states` too).
 
 Settings (config / mode) are read and written not over WebSocket but through the **REST API** the microcontroller serves (`http_server.py`). smabo-web sends them through the server. Real-time control and telemetry use the WebSocket through the server.
 
@@ -126,6 +126,7 @@ If it cannot join Wi-Fi at startup, the microcontroller advertises over Bluetoot
 | `improv.py` | Bluetooth setup when Wi-Fi is not connected (Improv Wi-Fi) |
 | `ws_client.py` | RFC 6455 WebSocket client (connects and reconnects to the server; no external libraries) |
 | `http_server.py` | REST API server for config/mode |
+| `config_schema.py` | What `GET /config/schema` returns (for each part, the drivers there are and the settings of the one in use) |
 | `robot.py` | Orchestrator (starting and stopping subsystems, modes, handling received commands) |
 | `tasks.py` | Named asyncio tasks (start once, stop by name) |
 | `server_link.py` | Talking to the server (advertise / subscribe, publish, parsing received frames) |
@@ -136,16 +137,19 @@ If it cannot join Wi-Fi at startup, the microcontroller advertises over Bluetoot
 | `pca9685.py` | The PCA9685 chip itself (I2C) |
 | `random_motion.py` | Random motion per group |
 | `dc_motors.py` | Wheeled drive (cmd_vel, wheel speed control, dead-man stop) |
-| `drive_diff.py` | Kinematics of a left and a right wheel (body speed ↔ wheel speeds); the only base supported now |
+| `drive_diff.py` | Kinematics of a left and a right wheel (body speed ↔ wheel speeds); the only base supported now; it ignores the sideways speed |
 | `motor_tb6612.py` | Motor driver: duty → TB6612 pins |
 | `encoder_irq.py` | Encoder driver: counting with GPIO interrupts |
-| `wheel_publisher.py` | Encoders → wheel speeds (/wheel_vels) |
+| `wheel_publisher.py` | Encoders → the integrated `/odom` and the wheels' `/joint_states` (angles and speeds) |
+| `odom.py` | Integrates the body speed into the pose and heading (`/odom`) |
 | `lidar_ld06.py` | LD06 LiDAR (UART direct) → `/scan` (sensor_msgs/LaserScan). Sensor input for Nav2 |
 | `drivers.py` | Loads the driver of a part by the name in the settings ([Using other motors, servos, encoders or lidars](#using-other-motors-servos-encoders-or-lidars)) |
 | `servo_bank.py` | Brings the servo drivers in use together (each joint can have its own) |
 | `motor_example.py`, `servo_example.py`, `encoder_example.py`, `lidar_example.py` | Templates for motor, servo, encoder and lidar drivers |
 | `sensors.py` | Distance sensors you add → `/range` (sensor_msgs/Range) ([Adding a sensor](#adding-a-sensor)) |
-| `sensor_example.py` | Template for a distance sensor driver |
+| `sensor_example.py` | Template for a distance sensor driver (with an example that sends values other than distances) |
+| `batteries.py` | Battery voltage → `/battery_state` ([Adding a battery](#adding-a-battery)) |
+| `battery_adc.py` | Battery driver: reads a divided voltage with the ADC. Also the template for other batteries |
 
 How the files fit together:
 
@@ -161,7 +165,7 @@ flowchart TB
   robot --> rnd["random_motion.py"]
   robot --> dc["dc_motors.py"] --> mdrv["motor_tb6612.py<br/>DC motors"]
   robot --> enc["encoder_irq.py"]
-  robot --> wheel["wheel_publisher.py<br/>/wheel_vels"]
+  robot --> wheel["wheel_publisher.py<br/>/odom・the wheels' /joint_states"]
   robot --> lidar["lidar_ld06.py<br/>/scan"]
   robot --> sens["sensors.py<br/>/range"] --> drv["sensor_NAME.py<br/>the sensor you add"]
 ```
@@ -189,11 +193,16 @@ Main topics:
 | In | `/cmd_vel` | Velocity command |
 | In | `/joint_trajectory` | Servo trajectory command |
 | In | `/ping` | Connectivity check (the received `data` is returned as is on `/pong`) |
+| In | `/joint_command` | Speeds for servos moved by their speed (360° servos) |
+| In | `/emergency_stop` | true stops the wheels and servos and takes no commands until false |
 | Out | `/pong` | Answer to `/ping` (for smabo-web's WebSocket check) |
-| Out | `/wheel_vels` | Wheel speeds (left/right m/s, dt). Odometry is integrated by the server |
-| Out | `/joint_states` | Joint angles |
+| Out | `/odom` | Pose and heading (integrated on the ESP32, so it carries on over a Wi-Fi reconnect) |
+| Out | `/joint_states` | Joint angles. The wheels (`<wheel name>_wheel_joint`) with their angle (rad) and speed (rad/s), for smabo-web's wheel view and smabo-ros's `odom_source:=ros` |
 | Out | `/scan` | LD06 LiDAR scans (when `modes.lidar` is on). Sensor input for Nav2 |
 | Out | `/range` | What the distance sensors you added read (one message per sensor) |
+| Out | `/sensor_values` | Values other than distances from sensors you added (a temperature, say) |
+| Out | `/battery_state` | Battery voltage and charge (`location` is the name in the settings) |
+| Out | `/diagnostics` | Problems with parts (a driver that does not work, say). Level 0 is sent once fixed |
 | Out | `/joint_info`, `/mobile_robot_info`, `/sensor_info` | What the robot is: joints, driving, distance sensors. Made from the settings, sent on connecting and when they change (`robot_info.py`) |
 | Out | `/config` | Config snapshot (JSON in a std_msgs/String's data, without Wi-Fi settings). Tells smabo-web's settings screen that something changed |
 
@@ -209,17 +218,17 @@ There is no pairing or password: anyone on the same Wi-Fi can change the setting
 |--------|------|--------------|
 | `GET`  | `/config` | Returns the whole current config as JSON |
 | `POST` | `/config` | Deep-merges a config patch (restarts when pins/buses/Wi-Fi change) |
+| `GET`  | `/config/schema` | For each part, the drivers there are (files on the microcontroller) and the settings of the one in use (`SETTINGS`). smabo-web's Config tab builds its fields from it |
 | `GET`  | `/status` | Which parts are connected (servo board, LiDAR, encoders, the sensors you added); `null` when it cannot be told |
 | `POST` | `/mode`   | Enables/disables subsystems (servos / dc_drive / encoder_drive / lidar) |
 
-The server's odometry integration needs the wheel geometry, covariances and frame names,
-so the microcontroller sends its config on `/config` to the server when it connects and when config/mode change
-(for the odom sync; not passed on to the web, but programs outside the phone receive it).
+The microcontroller sends its config on `/config` to the server when it connects and when config/mode change
+(not passed on to the web, but programs outside the phone receive it).
 
 ## ROS 2
 
 the microcontroller does not connect to the ROS 2 side (such as [smabo-ros](https://github.com/smabo-smartphone-robot/smabo-ros): Nav2 + MoveIt 2) directly.
-The ROS 2 side connects to the server (smabo-app) as a program outside the phone and receives the microcontroller's `/scan`, `/wheel_vels`, `/joint_states` and so on.
+The ROS 2 side connects to the server (smabo-app) as a program outside the phone and receives the microcontroller's `/scan`, `/odom`, `/joint_states` and so on.
 Nothing on the microcontroller needs changing.
 
 ### LD06 LiDAR (`modes.lidar`)
@@ -247,7 +256,7 @@ SLAM (Cartographer) uses this to correct the skew of scans taken while moving. F
 ### Wheel speed control (`modes.encoder_drive`)
 
 In `encoder_drive`, a PI controller per wheel corrects the duty so the wheel speed measured by the encoders matches
-the speed commanded by `cmd_vel` (at the same 20 Hz as `/wheel_vels`).
+the speed commanded by `cmd_vel` (at the same 20 Hz as `/odom`).
 `dc_drive` (no encoders) is open loop: it only converts the command to a duty.
 
 - The feedforward is the same conversion as open loop (`max_linear` / `max_angular`). The integral term makes up for friction and battery voltage.
@@ -295,6 +304,19 @@ mpremote connect /dev/ttyUSB0 reset
 - When a driver does not work, only that part is left out and smabo-web gets a notice. If one motor fails, both stop. If the encoders cannot be read under speed control, the robot stops driving.
 - `lidar.driver` can be changed without a restart (a newly sent file needs one). Changing any other `driver` with `POST /config` restarts the microcontroller by itself.
 
+Write `SETTINGS` in the driver's class, and smabo-web's Config tab shows them as that part's fields (`GET /config/schema`). Without it, write the settings in `config.json`.
+
+```python
+SETTINGS = [
+    {"key": "dc.left_pins", "type": "pins", "help": "two GPIO numbers", "reboot": True},
+    {"key": "dc.pwm_freq", "type": "int", "min": 100, "max": 40000, "unit": "Hz"},
+]
+```
+
+- `key` is where it is in the settings; `type` is one of `int`, `float`, `str`, `bool`, `pin`, `pins`. `min`, `max`, `unit` and `help` may be left out.
+- An item with `"reboot": True` restarts the microcontroller when changed (pins, buses: what is read only at start-up).
+- For an item of each joint (a PCA9685 channel, for example), add `"per": "joint"` and write the name inside the joint as `key` (e.g. `"key": "channel"`).
+
 **Servos that tell their angle** (serial bus servos, for example): write `read()` in the driver, and the real angle is sent on `/joint_states` and used by the server (`reads_position` in `/joint_info` becomes `true`).
 At start-up such a joint stays where it is instead of going to the last commanded angle. While the angle cannot be read, the joint is left out of `/joint_states`.
 Servos on the PCA9685 send no angle back, so the commanded angle is reported.
@@ -307,7 +329,10 @@ Only a left and a right wheel (differential drive, `drive_diff.py`) is supported
 2. Write `"dc": {"drive": "<name>"}` in `config.json`. Changing it reboots.
 
 - Each wheel has its own motor. The motor driver needs an output named like each of `WHEELS` (`motor_tb6612.py` has `left` and `right`).
-- A base that is not a left and a right wheel cannot send `/wheel_vels` (left/right only): it sends its own `/odom` from the body speed of `body()`, and sets `measured` to `true` in `/mobile_robot_info`.
+- A base that also moves sideways (mecanum or omni wheels) writes `LATERAL = True` in its class and takes the sideways speed too, `wheels(vx, wz, vy)` (`vy` in m/s, left positive). With `dc.max_lateral` (m/s) set, `/mobile_robot_info` tells it as `max_lateral`, and smabo-web and the LLM offer sideways moves.
+- A base without `LATERAL` (such as `drive_diff.py`) is called with `wheels(vx, wz)` as before and ignores `linear.y` of `/cmd_vel`, as ROS's diff_drive_controller does.
+- A base that is not a left and a right wheel works too: give an encoder per wheel as `encoder.<wheel name>`, and `body()` works out the body speed and the ESP32 integrates it and sends `/odom` (as for left and right wheels), like ROS 2's mecanum_drive_controller. The wheels go on `/joint_states` as `<wheel name>_wheel_joint`.
+- A base that cannot turn on the spot, like a car, writes `dc.min_turning_radius` (the radius of the smallest circle it can turn in, m). It is told on `/mobile_robot_info`, and the LLM's `turn` and smabo-web's turning on the spot go away.
 - Only the left-and-right-wheel base is tested.
 
 ## Adding another microcontroller
@@ -373,6 +398,37 @@ mpremote connect /dev/ttyUSB0 reset
 - A sensor on something other than smabo-mcu (such as a Raspberry Pi) works too: see [smabo-protocol's README](https://github.com/smabo-smartphone-robot/smabo-protocol/blob/main/README_en.md#distance-sensors-stopping-before-obstacles).
 - If the LiDAR is not at the centre, set `lidar.x` and `lidar.y`; if you changed the body's size, set `"body": {"front", "back", "left", "right"}` (m from `base_link` to each edge), so that it stops at the right place.
 - The server decides to stop, so the readings and the stop command are late by the time they take over Wi-Fi. A bumper stops the robot after it has touched.
+- A sensor tilted down or up writes `z` (height above the floor, m) and `pitch_deg` (the angle, positive downward). The server does not take a reading of the floor's distance or more as an obstacle. The LiDAR's height goes in `lidar.z`.
+
+**Values other than distances** (temperature, humidity, colour, …): write `UNITS` (value name → unit) in the driver's class and make `read()` return a dict of values. They are sent on `/sensor_values` as `<sensor name>/<value name>` and show in smabo-web's "Sensors" tab and the LLM's `get_status`. `sensor_example.py` has an example.
+
+```python
+UNITS = {"temperature": "C", "humidity": "%"}
+```
+
+## Adding a battery
+
+A battery's voltage can be read with one file and the settings. `battery_adc.py` reads a voltage divided by resistors on an ADC pin.
+
+```json
+"batteries": {
+    "base": {"driver": "adc", "pin": 34, "divider": 2.0, "full": 8.4, "empty": 6.0}
+}
+```
+
+- The name (e.g. `base`) becomes the `location` of `/battery_state`. `phone` is taken by the phone's battery, so do not use it.
+- The charge is worked out from `full` and `empty` (V). Without them only the voltage is sent. `rate` (readings per second, default 0.2) can be set too.
+- For another battery (a fuel gauge IC, say), copy `battery_adc.py` to `battery_<name>.py` and make `read()` return the voltage (V).
+- Only the unit tests check it. The voltage circuit has not been tried on a real board.
+
+## Stopping (`/emergency_stop`)
+
+When `/emergency_stop` turns true, the wheels stop and the servos hold their angles. Until it turns false, `/cmd_vel`, `/joint_trajectory` and `/joint_command` are not taken. The stop button in smabo-web's header sends it.
+This is a stop in software, not a safety device. It does not arrive when Wi-Fi drops. Where people could be hurt, fit a hardware emergency stop that cuts the power.
+
+## 360° servos
+
+For a servo that keeps turning, write `"mode": "velocity"` and `max_speed` (the speed at the end pulse, degrees per second) in the joint's settings. In `/joint_info` its type becomes `continuous` and its `command` `velocity`, and it turns at the speed of `/joint_command`. The middle of the pulse range is stop. It stops when no command has come for 0.5 seconds. The LLM moves it with `spin_joint`, smabo-web with the "Turn" buttons in the "Servo" tab.
 
 ## Tests
 

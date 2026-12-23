@@ -38,6 +38,9 @@ class _FakeWs:
     def send(self, *_a, **_k):
         pass
 
+    def broadcast(self, *_a, **_k):
+        pass
+
 
 def _robot(tmp_path):
     return Robot(Config(str(tmp_path / "config.json")), servos=None, ws=_FakeWs())
@@ -125,6 +128,28 @@ def test_status_over_http(tmp_path):
     assert json.loads(sent[1])["servo_driver"] is False
 
 
+def test_config_schema_over_http(tmp_path):
+    from http_server import ConfigHTTPServer
+
+    sent = []
+
+    class _Writer:
+        def write(self, data):
+            sent.append(data)
+
+        async def drain(self):
+            pass
+
+    async def run():
+        await ConfigHTTPServer(_robot(tmp_path))._route(_Writer(), "GET", "/config/schema", b"")
+    asyncio.run(run())
+    import json
+    assert sent[0].startswith(b"HTTP/1.1 200")
+    parts = json.loads(sent[1])["parts"]
+    assert [p["part"] for p in parts][:4] == ["dc", "encoder", "lidar", "servos"]
+    assert "tb6612" in parts[0]["drivers"]
+
+
 def test_http_lets_in_only_pages_of_the_local_network(tmp_path):
     from http_server import ConfigHTTPServer
 
@@ -169,3 +194,35 @@ def test_on_connecting_it_says_who_and_what_it_is(tmp_path):
     assert said["/joint_info"]["joints"] and said["/sensor_info"] == {"sensors": []}
     assert "secret" not in json.dumps(Ws.sent)
     assert "wifi" not in json.loads(said["/config"]["data"])
+
+
+def test_cmd_vel_hands_the_sideways_speed_to_the_drive(tmp_path):
+    async def run():
+        r = _robot(tmp_path)
+        r.apply_modes({"dc_drive": True})
+        got = []
+        r.drive.set_cmd_vel = lambda *a: got.append(a)
+        r._on_publish("/cmd_vel", {"linear": {"x": 0.1, "y": 0.2}, "angular": {"z": 0.3}})
+        assert got == [(0.1, 0.3, 0.2)]
+        r.apply_modes({})
+    asyncio.run(run())
+
+
+# ---------------------------------------------------------------------------
+# /emergency_stop
+# ---------------------------------------------------------------------------
+def test_the_emergency_stop_stops_the_wheels_and_takes_no_command_until_released(tmp_path):
+    async def run():
+        r = _robot(tmp_path)
+        r.apply_modes({"dc_drive": True})
+        r._on_publish("/cmd_vel", {"linear": {"x": 0.1}})
+        assert any(w._dir for w in r.drive.wheels)
+        r._on_publish("/emergency_stop", {"data": True})
+        assert r.stopped and not any(w._dir for w in r.drive.wheels)
+        r._on_publish("/cmd_vel", {"linear": {"x": 0.1}})
+        assert not any(w._dir for w in r.drive.wheels)
+        r._on_publish("/emergency_stop", {"data": False})
+        r._on_publish("/cmd_vel", {"linear": {"x": 0.1}})
+        assert any(w._dir for w in r.drive.wheels)
+        r.apply_modes({})
+    asyncio.run(run())

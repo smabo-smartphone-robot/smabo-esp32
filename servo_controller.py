@@ -17,14 +17,24 @@ _current smoothly toward _target each tick.
 
 Random motion uses set_angle_deg() which updates _target directly,
 bypassing the trajectory queue entirely.
+
+Velocity joints
+───────────────
+A joint with ``"mode": "velocity"`` (a continuous-rotation servo) has no
+position: /joint_command sets its speed (set_velocity). The middle of its pulse
+range is "stop", the ends are full speed either way (``max_speed``, deg/s, at
+the end). It stops when no command came for 0.5 s, as the wheels do. Such
+joints are in ``spinners``, not in ``joints``.
+
+hold() (/emergency_stop) freezes every joint where it is and stops the
+velocity joints; nothing moves until release().
 """
 
 import math
 
 from compat import asyncio, ticks_ms as _ticks_ms, ticks_diff as _ticks_diff, clamp as _clamp
 
-
-
+_SPIN_TIMEOUT_MS = 500      # a velocity joint stops when no command came for this long
 
 
 class JointGroup:
@@ -42,7 +52,11 @@ class JointGroup:
             Mapping of joint name to servo spec dict (see ``config._servo``).
         """
         self.servos = servos
-        self.joints = joints        # {name: servo_spec_dict}
+        self.spinners = {n: s for n, s in joints.items() if s.get("mode") == "velocity"}
+        joints = {n: s for n, s in joints.items() if n not in self.spinners}
+        self.joints = joints        # {name: servo_spec_dict}: the joints that have a position
+        self._spin_ms = {}          # velocity joint -> when it was last told to turn
+        self._held = False          # hold(): nothing moves
         self._target  = {}          # deg — where each joint is heading
         self._current = {}          # deg — last commanded position
         self._traj_queue = []       # [(abs_deadline_ms, {name: deg})]
@@ -67,6 +81,52 @@ class JointGroup:
                 self._apply(name, restore)
             else:
                 self.servos.off(spec)
+        for name in self.spinners:
+            self._spin(name, 0.0)
+
+    # -- velocity joints ---------------------------------------------------
+    def _spin(self, name, frac):
+        """Turn a velocity joint at ``frac`` of its full speed (-1 … 1; 0 stops it)."""
+        spec = self.spinners[name]
+        if not spec.get("enabled", True):
+            self.servos.off(spec)
+            return
+        if spec.get("invert", False):
+            frac = -frac
+        lo, hi = spec.get("min_angle", -90), spec.get("max_angle", 90)
+        self.servos.write(spec, (lo + hi) / 2.0 + _clamp(frac, -1.0, 1.0) * (hi - lo) / 2.0)
+
+    def set_velocity(self, name, rad_s):
+        """``/joint_command``: turn a velocity joint at ``rad_s``. Unknown names are ignored."""
+        spec = self.spinners.get(name)
+        if spec is None or self._held or not isinstance(rad_s, (int, float)):
+            return
+        full = spec.get("max_speed") or 360.0                   # deg/s at the end of the range
+        self._spin(name, rad_s * 180.0 / math.pi / full)
+        if rad_s:
+            self._spin_ms[name] = _ticks_ms()
+        else:
+            self._spin_ms.pop(name, None)
+
+    def _stop_idle_spinners(self, now):
+        for name, t in list(self._spin_ms.items()):
+            if _ticks_diff(now, t) >= _SPIN_TIMEOUT_MS:
+                self._spin(name, 0.0)
+                del self._spin_ms[name]
+
+    def hold(self):
+        """Freeze every joint where it is and stop the velocity joints (/emergency_stop)."""
+        self._held = True
+        self._traj_queue, self._traj_idx = [], 0
+        for name in self._target:
+            self._target[name] = self._current[name]
+        for name in self.spinners:
+            self._spin(name, 0.0)
+        self._spin_ms.clear()
+
+    def release(self):
+        """Let the joints move again; they stay where they are until told."""
+        self._held = False
 
     # -- low level ---------------------------------------------------------
     def _reads(self, spec):
@@ -128,7 +188,7 @@ class JointGroup:
         -------
         None
         """
-        if name not in self.joints:
+        if name not in self.joints or self._held:
             return
         if not self.joints[name].get("enabled", True):
             return
@@ -164,7 +224,7 @@ class JointGroup:
         -------
         None
         """
-        if not points:
+        if not points or self._held:
             return
         start_ms = _ticks_ms()
         queue = []
@@ -277,6 +337,10 @@ class JointGroup:
         """
         while True:
             now = _ticks_ms()
+            self._stop_idle_spinners(now)
+            if self._held:
+                await asyncio.sleep(dt)
+                continue
 
             # Advance through trajectory points whose deadline has passed.
             while self._traj_idx < len(self._traj_queue):

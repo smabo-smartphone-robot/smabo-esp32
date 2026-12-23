@@ -40,6 +40,13 @@ class _Motor:
 
 
 class Motors:
+    # --- 3. (optional) the settings a settings screen shows (config_schema.py) ---
+    SETTINGS = [
+        {"key": "dc.left_pins", "type": "pins", "help": "two GPIO numbers", "reboot": True},
+        {"key": "dc.right_pins", "type": "pins", "help": "two GPIO numbers", "reboot": True},
+        {"key": "dc.pwm_freq", "type": "int", "min": 100, "max": 40000, "unit": "Hz"},
+    ]
+
     def __init__(self, dc):
         """``dc`` is the settings section of that name: put your own keys
         (pins, address ...) there and read them here."""

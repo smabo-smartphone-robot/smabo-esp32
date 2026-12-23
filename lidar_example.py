@@ -18,6 +18,10 @@ except ImportError:
 
 
 class Lidar:
+    # optional: the settings a settings screen shows (config_schema.py), e.g.
+    # {"key": "lidar.rx", "type": "pin"}
+    SETTINGS = []
+
     def __init__(self, cfg):
         """``cfg.get("lidar.…")`` reads the settings: put your own keys (pins,
         address ...) in that section."""
