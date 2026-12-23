@@ -15,10 +15,9 @@ so smabo-web and the LLM offer sideways moves. A base without ``LATERAL``
 (this one) is called with two and ignores ``linear.y`` of ``/cmd_vel``, as
 ROS's diff_drive_controller does.
 
-A base that is not a left and a right wheel cannot report ``/wheel_vels``
-(left/right only). This firmware has no ``/odom`` of its own for it: such a
-base drives with ``dc_drive`` (``measured`` false), unless you add the
-odometry yourself with ``body()``.
+Each name in ``WHEELS`` is also the wheel's joint, ``<name>_wheel_joint``, in
+/joint_states and the URDF. With an encoder per wheel the ESP32 integrates
+``body()`` into /odom (wheel_publisher.py), whatever the wheels.
 """
 
 

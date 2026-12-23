@@ -46,8 +46,8 @@ def test_diff_does_not_move_sideways():
 
 def test_the_info_tells_sideways_only_for_a_drive_that_says_so(tmp_path, monkeypatch):
     import server_link
-    assert server_link._moves_sideways({"dc": {"drive": "diff"}}) is False
-    assert server_link._moves_sideways({"dc": {"drive": "nosuchdrive"}}) is False
-    (tmp_path / "drive_side.py").write_text("class Kinematics:\n    LATERAL = True\n")
+    assert server_link._drive({"dc": {"drive": "diff"}}) == (False, ("left", "right"))
+    assert server_link._drive({"dc": {"drive": "nosuchdrive"}}) == (False, ("left", "right"))
+    (tmp_path / "drive_side.py").write_text("class Kinematics:\n    LATERAL = True\n    WHEELS = ('fl', 'fr', 'rl', 'rr')\n")
     monkeypatch.syspath_prepend(str(tmp_path))
-    assert server_link._moves_sideways({"dc": {"drive": "side"}}) is True
+    assert server_link._drive({"dc": {"drive": "side"}}) == (True, ("fl", "fr", "rl", "rr"))

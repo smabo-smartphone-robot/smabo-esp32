@@ -6,6 +6,15 @@ two parts marked below, send it to the microcontroller and add to ``config.json`
     "sensors": {"front": {"driver": "mytof", "x": 0.07, "y": 0.0, "yaw_deg": 0}}
 
 As it is, it reads a switch (bumper) between the pin ``"pin"`` and GND.
+
+A sensor that measures something other than a distance (temperature, light
+...) sets ``UNITS`` and returns its values from ``read()``; they go to
+``/sensor_values``, which smabo-web lists::
+
+    UNITS = {"temperature": "C", "humidity": "%"}
+
+    def read(self):
+        return {"temperature": 23.5, "humidity": 41.0}
 """
 
 from machine import Pin

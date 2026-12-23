@@ -14,7 +14,7 @@
 
 マイコン用ロボットファームウェア（MicroPython製）。既定のマイコンは ESP32 です。
 
-サーバー（スマホの smabo-app）へWebSocketクライアントとして接続し、JSON命令を受け取って走行・サーボを制御します。エンコーダのホイール速度を送信し、オドメトリの積分はサーバー側で行います。
+サーバー（スマホの smabo-app）へWebSocketクライアントとして接続し、JSON命令を受け取って走行・サーボを制御します。エンコーダから位置と向きを積分して `/odom` で送ります（車輪の角度と速さも `/joint_states` で送ります）。
 
 設定（config / mode）は WebSocket ではなく、マイコンが公開する **REST API** で読み書きします（`http_server.py`）。smabo-web はサーバーを通して送ります。リアルタイム制御・テレメトリはサーバー経由の WebSocket です。
 
@@ -147,13 +147,16 @@ mpremote connect /dev/ttyUSB0 repl
 | `drive_diff.py` | 差動 2 輪の運動学（体の速度 ↔ 左右の車輪の速度）。今対応している台車はこれだけ。横の速さは無視する |
 | `motor_tb6612.py` | モーターのドライバー: デューティ → TB6612 のピン |
 | `encoder_irq.py` | エンコーダのドライバー: GPIO割り込みによるカウント |
-| `wheel_publisher.py` | エンコーダ → ホイール速度（/wheel_vels）送信 |
+| `wheel_publisher.py` | エンコーダ → 積分した `/odom` と、車輪の `/joint_states`（角度と速さ）を送信 |
+| `odom.py` | 体の速度を積分して位置と向きを出す（`/odom`） |
 | `lidar_ld06.py` | LD06 ライダ（UART直結）→ `/scan`（sensor_msgs/LaserScan）送信。Nav2 のセンサ入力 |
 | `drivers.py` | 設定に書いた名前の部品のドライバーを読み込む（[モーター・サーボ・エンコーダー・LiDAR を変える](#モーターサーボエンコーダーlidar-を変える)） |
 | `servo_bank.py` | 使うサーボのドライバーをまとめる（関節ごとに別のドライバーも使える） |
 | `motor_example.py`・`servo_example.py`・`encoder_example.py`・`lidar_example.py` | モーター・サーボ・エンコーダー・LiDAR のドライバーのひな形 |
 | `sensors.py` | 自分で足した距離センサー → `/range`（sensor_msgs/Range）送信（[センサーを足す](#センサーを足す)） |
-| `sensor_example.py` | 距離センサーのドライバーのひな形 |
+| `sensor_example.py` | 距離センサーのドライバーのひな形（距離でない値を送る例も） |
+| `batteries.py` | 電池の電圧 → `/battery_state`（[電池を足す](#電池を足す)） |
+| `battery_adc.py` | 電池のドライバー: 分圧した電圧を ADC で読む。ほかの電池のひな形も兼ねる |
 
 
 ファイルどうしのつながりは次のとおりです。
@@ -170,7 +173,7 @@ flowchart TB
   robot --> rnd["random_motion.py"]
   robot --> dc["dc_motors.py"] --> mdrv["motor_tb6612.py<br/>DCモータ"]
   robot --> enc["encoder_irq.py"]
-  robot --> wheel["wheel_publisher.py<br/>/wheel_vels"]
+  robot --> wheel["wheel_publisher.py<br/>/odom・車輪の /joint_states"]
   robot --> lidar["lidar_ld06.py<br/>/scan"]
   robot --> sens["sensors.py<br/>/range"] --> drv["sensor_〇〇.py<br/>自分で足すセンサー"]
 ```
@@ -198,12 +201,17 @@ flowchart TB
 |------|---------|------|
 | 受信 | `/cmd_vel` | 走行速度指令 |
 | 受信 | `/joint_trajectory` | サーボ軌道指令 |
+| 受信 | `/joint_command` | 速さで動かすサーボ（360° サーボ）の速さ |
+| 受信 | `/emergency_stop` | true で車輪とサーボを止め、false まで指令を受けない |
 | 受信 | `/ping` | 疎通確認（受信した `data` をそのまま `/pong` で返す） |
 | 送信 | `/pong` | `/ping` への応答（smabo-web の WebSocket 疎通確認用） |
-| 送信 | `/wheel_vels` | ホイール速度（left/right m/s, dt）。オドメトリ積分はサーバー側 |
-| 送信 | `/joint_states` | 関節角度 |
+| 送信 | `/joint_states` | 関節角度。車輪（`<車輪の名前>_wheel_joint`）は角度（rad）と速さ（rad/s）で、smabo-web の車輪の表示と、smabo-ros の `odom_source:=ros` が使う |
 | 送信 | `/scan` | LD06 ライダのスキャン（`modes.lidar` 有効時）。smabo-web の表示と、外部の ROS 2 のプログラム（Nav2 など）のセンサ入力 |
 | 送信 | `/range` | 自分で足した距離センサーの値（センサーごと） |
+| 送信 | `/sensor_values` | 自分で足した、距離でない値（温度など） |
+| 送信 | `/battery_state` | 電池の電圧と残り（`location` は設定の名前） |
+| 送信 | `/diagnostics` | 部品の問題（ドライバーが動かないなど）。直るとレベル 0 を送る |
+| 送信 | `/odom` | 位置と向き（ESP32 が積分。Wi-Fi をつなぎ直しても続く） |
 | 送信 | `/joint_info`・`/mobile_robot_info`・`/sensor_info` | 関節・走行・距離センサーの情報。設定から作り、つないだときと設定が変わったときに送る（`robot_info.py`） |
 | 送信 | `/config` | config スナップショット（std_msgs/String の data に JSON。Wi-Fi 設定は除く）。smabo-web の設定画面が、変わったことを知るために使う |
 
@@ -224,15 +232,14 @@ config / mode はマイコンの HTTP サーバ（既定 `:80`）にあります
 | `GET`  | `/status` | 部品の接続状態（サーボの基板・LiDAR・エンコーダー・自分で足したセンサー）。確かめられないものは `null` |
 | `POST` | `/mode`   | サブシステムの有効/無効（servos / dc_drive / encoder_drive / lidar） |
 
-サーバーのオドメトリ積分は車輪ジオメトリ・共分散・frame 名を必要とするため、
 マイコンはサーバーへの接続時および config/mode 変更時に、config を `/config` で
-サーバーに送ります（odom の同期用。web へは流れず、外部のプログラムには届きます）。
+サーバーに送ります（web へは流れず、外部のプログラムには届きます）。
 
 
 ## ROS 2 との連携
 
 マイコンは、ROS 2 の側（例: [smabo-ros](https://github.com/smabo-smartphone-robot/smabo-ros)。Nav2 + MoveIt 2）にも直接はつなぎません。
-ROS 2 の側が外部のプログラムとしてサーバー（smabo-app）につなぎ、マイコンの `/scan`・`/wheel_vels`・`/joint_states` などを受け取ります。
+ROS 2 の側が外部のプログラムとしてサーバー（smabo-app）につなぎ、マイコンの `/scan`・`/odom`・`/joint_states` などを受け取ります。
 マイコンの設定を変える必要はありません。
 
 ### LD06 ライダ（`modes.lidar`）
@@ -260,7 +267,7 @@ SLAM（Cartographer）は回転中のスキャンの歪みをこれで補正し�
 ### 車輪速度制御（`modes.encoder_drive`）
 
 `encoder_drive` では、エンコーダで測った車輪速度が `cmd_vel` の指令速度に合うよう、
-車輪ごとに PI 制御で duty を補正します（`/wheel_vels` と同じ 20 Hz 周期）。
+車輪ごとに PI 制御で duty を補正します（`/odom` と同じ 20 Hz 周期）。
 `dc_drive`（エンコーダなし）は、指令を duty に換算するだけの開ループです。
 
 - フィードフォワードは開ループと同じ換算（`max_linear` / `max_angular`）。摩擦や電池電圧の分を積分項が補います。
@@ -335,7 +342,8 @@ PCA9685 のサーボは角度を返さないので、指令した角度が出ま
 - 車輪 1 つにモーター 1 つを使います。モーターのドライバーには、`WHEELS` の名前と同じ出力が要ります（`motor_tb6612.py` は `left` と `right`）。
 - 横にも動ける台車（メカナムホイール・オムニホイール）は、クラスに `LATERAL = True` と書き、`wheels(vx, wz, vy)` で横の速さ `vy`（m/s、左が正）も受け取ります。設定の `dc.max_lateral`（m/s）も書くと、`/mobile_robot_info` の `max_lateral` で知らせ、smabo-web と LLM が横の操作を出します。
 - `LATERAL` のない台車（`drive_diff.py` など）は、今までどおり `wheels(vx, wz)` で呼ばれ、`/cmd_vel` の横の速さ（`linear.y`）を無視します。ROS の diff_drive_controller と同じです。
-- 左右 2 輪でない台車は `/wheel_vels`（左右だけ）を送れません。このファームウェアには、その台車の `/odom` を作る処理はありません。`dc_drive`（動いた量を測らない）で走るか、`body()` を使って自分で `/odom` を送ります。
+- 左右 2 輪でない台車も、エンコーダーを車輪ごとに `encoder.<車輪の名前>` に書くと、`body()` で体の速度を出し、ESP32 が積分して `/odom` を送ります（左右 2 輪と同じ）。ROS 2 の mecanum_drive_controller と同じです。車輪は `/joint_states` に `<車輪の名前>_wheel_joint` で送ります。
+- 車のようにその場で回れない台車は、`dc.min_turning_radius`（曲がれるいちばん小さい円の半径、m）を書きます。`/mobile_robot_info` で知らせ、LLM の `turn` と、smabo-web のその場の回転が出なくなります。
 - 確かめているのは左右 2 輪だけです。
 
 ## ほかのマイコンを足す
@@ -401,6 +409,37 @@ mpremote connect /dev/ttyUSB0 reset
 - smabo-mcu 以外（Raspberry Pi など）につないだセンサーも使えます。[smabo-protocol の README](https://github.com/smabo-smartphone-robot/smabo-protocol#距離センサー障害物の手前で止まる) を見てください。
 - LiDAR を中心以外に付けたときは `lidar.x`・`lidar.y` に位置を、本体の大きさを変えたときは `"body": {"front", "back", "left", "right"}`（`base_link` から端まで、m）を書くと、止まる位置が合います。
 - 止める判断はサーバーがするので、センサーの値と停止の指令が Wi-Fi を通る分だけ遅れます。バンパーは、当たってから止まります。
+- 下や上に向けたセンサーは、`z`（床からの高さ、m）と `pitch_deg`（下向きが正の角度）を書きます。サーバーは、床までの距離以上の値を障害物として扱いません。LiDAR の高さは `lidar.z` に書きます。
+
+**距離でない値**（温度・湿度・色など）を送るセンサーは、ドライバーのクラスに `UNITS`（値の名前 → 単位）を書き、`read()` で値の辞書を返します。値は `/sensor_values` に `<センサーの名前>/<値の名前>` で送られ、smabo-web の「センサー」タブと LLM の `get_status` に出ます。例は `sensor_example.py` にあります。
+
+```python
+UNITS = {"temperature": "C", "humidity": "%"}
+```
+
+## 電池を足す
+
+電池の電圧を、ファイル 1 つと設定で読めます。`battery_adc.py` は、抵抗で分圧した電圧を ADC のピンで読みます。
+
+```json
+"batteries": {
+    "base": {"driver": "adc", "pin": 34, "divider": 2.0, "full": 8.4, "empty": 6.0}
+}
+```
+
+- 名前（例 `base`）が、`/battery_state` の `location` になります。`phone` はスマホの電池に使われているので、使わないでください。
+- `full`・`empty`（V）から残りの割合を出します。書かなければ、電圧だけを送ります。`rate`（1 秒に読む回数、既定 0.2）も書けます。
+- ほかの電池（燃料ゲージの IC など）は、`battery_adc.py` を `battery_<名前>.py` にコピーし、`read()` が電圧（V）を返すように書きます。
+- 確かめているのは単体テストだけです。電圧の回路は、実機では確かめていません。
+
+## 止める（`/emergency_stop`）
+
+`/emergency_stop` が true になると、車輪を止め、サーボをその角度で止めます。false になるまで、`/cmd_vel`・`/joint_trajectory`・`/joint_command` を受けません。smabo-web のヘッダーの「停止」ボタンが送ります。
+これはソフトウェアの停止で、安全装置ではありません。Wi-Fi が切れると届きません。人に危険がある使い方では、電源を切るハードウェアの非常停止を付けてください。
+
+## 360° サーボ
+
+回り続けるサーボは、関節の設定に `"mode": "velocity"` と `max_speed`（端のパルスでの速さ、度/秒）を書きます。`/joint_info` では種類が `continuous`、`command` が `velocity` になり、`/joint_command` の速さで回ります。パルスの範囲の真ん中が停止です。0.5 秒指令がなければ止まります。LLM は `spin_joint`、smabo-web は「サーボ」タブの「回す」ボタンで動かします。
 
 ## テスト
 

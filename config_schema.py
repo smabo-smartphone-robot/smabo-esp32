@@ -10,8 +10,8 @@ screen can show them without knowing the driver::
 
   key      where it is in the settings (dotted). For a servo driver, an item
            with "per": "joint" is relative to each joint's entry
-           (``servos.joints.<name>``); for a sensor driver, every key is
-           relative to its sensor's entry (``sensors.<name>``)
+           (``servos.joints.<name>``); for a sensor or battery driver, every
+           key is relative to its entry (``sensors.<name>``, ``batteries.<name>``)
   type     int | float | str | bool | pin (a GPIO number; -1: not used) |
            pins (a list of GPIO numbers)
   min/max  for int, float and pin (optional)
@@ -112,8 +112,9 @@ def schema(cfg, files=None):
                                        s["driver"], files, joints=[j]))
         else:
             parts.append(_part(part, kind, key, name, files))
-    for n, s in (cfg.get("sensors") or {}).items():
-        if isinstance(s, dict) and s.get("driver"):
-            prefix = "sensors.%s." % n
-            parts.append(_part(prefix[:-1], "sensor", prefix + "driver", s["driver"], files, prefix=prefix))
+    for section, kind in (("sensors", "sensor"), ("batteries", "battery")):
+        for n, s in (cfg.get(section) or {}).items():
+            if isinstance(s, dict) and s.get("driver"):
+                prefix = "%s.%s." % (section, n)
+                parts.append(_part(prefix[:-1], kind, prefix + "driver", s["driver"], files, prefix=prefix))
     return {"version": 1, "parts": parts}

@@ -38,6 +38,9 @@ class _FakeWs:
     def send(self, *_a, **_k):
         pass
 
+    def broadcast(self, *_a, **_k):
+        pass
+
 
 def _robot(tmp_path):
     return Robot(Config(str(tmp_path / "config.json")), servos=None, ws=_FakeWs())
@@ -201,5 +204,25 @@ def test_cmd_vel_hands_the_sideways_speed_to_the_drive(tmp_path):
         r.drive.set_cmd_vel = lambda *a: got.append(a)
         r._on_publish("/cmd_vel", {"linear": {"x": 0.1, "y": 0.2}, "angular": {"z": 0.3}})
         assert got == [(0.1, 0.3, 0.2)]
+        r.apply_modes({})
+    asyncio.run(run())
+
+
+# ---------------------------------------------------------------------------
+# /emergency_stop
+# ---------------------------------------------------------------------------
+def test_the_emergency_stop_stops_the_wheels_and_takes_no_command_until_released(tmp_path):
+    async def run():
+        r = _robot(tmp_path)
+        r.apply_modes({"dc_drive": True})
+        r._on_publish("/cmd_vel", {"linear": {"x": 0.1}})
+        assert any(w._dir for w in r.drive.wheels)
+        r._on_publish("/emergency_stop", {"data": True})
+        assert r.stopped and not any(w._dir for w in r.drive.wheels)
+        r._on_publish("/cmd_vel", {"linear": {"x": 0.1}})
+        assert not any(w._dir for w in r.drive.wheels)
+        r._on_publish("/emergency_stop", {"data": False})
+        r._on_publish("/cmd_vel", {"linear": {"x": 0.1}})
+        assert any(w._dir for w in r.drive.wheels)
         r.apply_modes({})
     asyncio.run(run())

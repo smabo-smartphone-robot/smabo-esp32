@@ -11,6 +11,7 @@ from servo_controller import JointGroup
 from random_motion import RandomMotion
 from dc_motors import WheelDrive
 from wheel_publisher import WheelPublisher
+import batteries
 import drivers
 import sensors
 from server_link import ServerLink
@@ -44,7 +45,9 @@ class Robot:
         self.encoders      = None
         self.wheel_pub     = None
         self.lidar         = None   # Ld06 → /scan
-        self.sensors       = []     # the user's distance sensors → /range
+        self.sensors       = []     # the user's sensors → /range, /sensor_values
+        self.batteries     = []     # → /battery_state
+        self.stopped       = False  # /emergency_stop: nothing moves until it is released
         self._drive_mode   = None   # "encoder" | "dc" | None: what apply_modes last started
 
         self._tasks = TaskSet()
@@ -68,10 +71,22 @@ class Robot:
         """Send a human-readable notice to smabo-web via the server."""
         self.link.notice(message)
 
+    def _device(self):
+        """Who we are on /sensor_values and /diagnostics: our host name."""
+        return self.cfg.get("wifi.hostname") or "smabo-mcu"
+
+    def _diagnose(self, part, text):
+        """``/diagnostics``: ``part`` does not work (``text``), or works again (None)."""
+        self.publish("/diagnostics", {
+            "header": {"stamp": {"sec": 0, "nanosec": 0}, "frame_id": ""},
+            "status": [{"level": 0 if text is None else 2, "name": "%s: %s" % (self._device(), part),
+                        "message": text or "OK", "hardware_id": self._device(), "values": []}]})
+
     def _problem(self, part, e):
         """A part does not work (``e``): say so, and go on without it. None: it works again."""
         if e is None:
-            self._problems.pop(part, None)
+            if self._problems.pop(part, None) is not None:
+                self._diagnose(part, None)
             return
         text = "%s does not work: %r" % (part, e)
         if self._problems.get(part) == text:
@@ -79,6 +94,7 @@ class Robot:
         self._problems[part] = text
         print(text)
         self._notice(text)
+        self._diagnose(part, text)
 
     def _config_for_server(self):
         """The settings, with ``reads_position`` on the joints whose servos tell
@@ -104,8 +120,9 @@ class Robot:
         self.link.handshake(self._config_for_server())
         if self._lidar_alive():
             self._problem("lidar driver", None)
-        for text in self._problems.values():
+        for part, text in self._problems.items():
             self._notice(text)
+            self._diagnose(part, text)
 
     # ------------------------------------------------------------------ #
     # config / mode REST API (called by http_server.ConfigHTTPServer)
@@ -144,14 +161,14 @@ class Robot:
         """
         modes = self.cfg.get("modes") or {}
         enc = self.encoders if modes.get("encoder_drive") else None
+        wheels = self.drive.kin.WHEELS if self.drive is not None else ("left", "right")
         return {
             "servo_driver": self.servos is not None and self.servos.alive(),
             "lidar": self._lidar_alive() if modes.get("lidar") else None,
-            "encoders": {
-                "left":  True if enc and getattr(enc[0], "moved", False) else None,
-                "right": True if enc and getattr(enc[1], "moved", False) else None,
-            },
+            "encoders": {w: True if enc and i < len(enc) and getattr(enc[i], "moved", False) else None
+                         for i, w in enumerate(wheels)},
             "sensors": {s.name: s.ok for s in self.sensors},
+            "batteries": {b.name: b.ok for b in self.batteries},
             "modes": modes,
         }
 
@@ -228,6 +245,8 @@ class Robot:
             if self.servo_group is None:
                 self.servo_group   = JointGroup(self.servos, joints)
                 self.random_motion = RandomMotion(self.servo_group, self.cfg)
+                if self.stopped:
+                    self.servo_group.hold()
             self._tasks.spawn("servo_follower", self.servo_group.run())
             self._tasks.spawn("servo_persist",  self._persist_angles_task())
             # one independent task per random group
@@ -261,12 +280,12 @@ class Robot:
         """Start the differential drive, optionally with wheel feedback.
 
         Creates the WheelDrive (and, if requested, the encoders/wheel publisher)
-        on first use and spawns the watchdog (and wheel_vel publisher) tasks.
+        on first use and spawns the watchdog (and wheel publisher) tasks.
 
         Parameters
         ----------
         with_encoder : bool
-            If True, also create encoders and publish ``/wheel_vels``.
+            If True, also create encoders and publish ``/odom`` and the wheels' ``/joint_states``.
 
         Returns
         -------
@@ -281,9 +300,13 @@ class Robot:
             self._problems.pop(part, None)
             part = "encoder driver"
             if with_encoder and self.encoders is None:
+                # one per wheel of the kinematics: encoder.<wheel> (left, right ...)
                 Encoder = drivers.load("encoder", self.cfg.get("encoder.driver") or "irq")
-                self.encoders = (Encoder(self.cfg.get("encoder.left")),
-                                 Encoder(self.cfg.get("encoder.right")))
+                specs = [self.cfg.get("encoder." + w) for w in self.drive.kin.WHEELS]
+                missing = [w for w, s in zip(self.drive.kin.WHEELS, specs) if not isinstance(s, dict)]
+                if missing:
+                    raise ValueError("no encoder.%s in the settings" % ", encoder.".join(missing))
+                self.encoders = tuple(Encoder(s) for s in specs)
                 self._problems.pop(part, None)
         except Exception as e:
             self._problem(part, e)
@@ -294,7 +317,7 @@ class Robot:
         self._tasks.spawn("drive_wd", self.drive.watchdog_task())
         if with_encoder:
             if self.wheel_pub is None:
-                self.wheel_pub = WheelPublisher(self.cfg, self.encoders[0], self.encoders[1],
+                self.wheel_pub = WheelPublisher(self.cfg, self.encoders, self.drive.kin,
                                                 self.drive.update_speed, self._encoders_read)
             self._tasks.spawn("odom", self.wheel_pub.run(self.publish))
         return True
@@ -383,7 +406,16 @@ class Robot:
             s.deinit()
         self.sensors = sensors.from_config(self.cfg.get("sensors"))
         for s in self.sensors:
-            self._tasks.spawn("range_" + s.name, s.run(self.publish, self._notice))
+            self._tasks.spawn("range_" + s.name, s.run(self.publish, self._notice, self._device()))
+
+    def restart_batteries(self):
+        """(Re)start the batteries named in the settings."""
+        self._tasks.kill_prefix("battery_")
+        for b in self.batteries:
+            b.deinit()
+        self.batteries = batteries.from_config(self.cfg.get("batteries"))
+        for b in self.batteries:
+            self._tasks.spawn("battery_" + b.name, b.run(self.publish, self._problem))
 
     # ------------------------------------------------------------------ #
     # mode management
@@ -431,6 +463,7 @@ class Robot:
         """
         self.apply_modes(dict(self.cfg.get("modes")))
         self.restart_sensors()
+        self.restart_batteries()
 
     # ------------------------------------------------------------------ #
     # config hot-reload
@@ -473,6 +506,9 @@ class Robot:
 
             elif key == "sensors":
                 self.restart_sensors()
+
+            elif key == "batteries":
+                self.restart_batteries()
 
     # ------------------------------------------------------------------ #
     # angle persistence (survive power cycle)
@@ -623,13 +659,29 @@ class Robot:
         else:
             self._reload_subsystems(list(config_dict.keys()))
 
+    def set_stopped(self, on):
+        """``/emergency_stop``: stop the wheels and the joints, and take no
+        command until it is released. A stop in software, not a safety function."""
+        if on == self.stopped:
+            return
+        self.stopped = on
+        if on:
+            if self.drive is not None:
+                self.drive.stop()
+            if self.servo_group is not None:
+                self.servo_group.hold()
+        elif self.servo_group is not None:
+            self.servo_group.release()
+        self._notice("emergency stop" if on else "emergency stop released")
+
     def _on_publish(self, topic, msg):
         """Route an inbound ``publish`` to the drive or servo subsystem by topic.
 
         Parameters
         ----------
         topic : str
-            The published topic (``/cmd_vel``, ``/joint_trajectory`` or ``/ping``).
+            The published topic (``/cmd_vel``, ``/joint_trajectory``,
+            ``/joint_command``, ``/emergency_stop``, ``/server/info`` or ``/ping``).
         msg : dict
             The ROS message payload for that topic.
 
@@ -637,7 +689,13 @@ class Robot:
         -------
         None
         """
-        if topic == "/cmd_vel":
+        if topic == "/emergency_stop":
+            self.set_stopped((msg or {}).get("data") is True)
+
+        elif self.stopped and topic in ("/cmd_vel", "/joint_trajectory", "/joint_command"):
+            return                                  # nothing moves until it is released
+
+        elif topic == "/cmd_vel":
             if self.drive is not None:
                 lin = (msg.get("linear")  or {}).get("x", 0.0)
                 lat = (msg.get("linear")  or {}).get("y", 0.0)
@@ -655,6 +713,13 @@ class Robot:
                          for n, a in self.servo_group.final_angles(names, points).items()}
                 if patch:
                     self.cfg.update({"servos": {"joints": patch}})
+
+        elif topic == "/joint_command":
+            names = msg.get("name") or []
+            speeds = msg.get("velocity") or []
+            if self.servo_group is not None:
+                for n, v in zip(names, speeds):
+                    self.servo_group.set_velocity(n, v)
 
         elif topic == "/server/info":
             warning = self.link.check_server_info(msg)
